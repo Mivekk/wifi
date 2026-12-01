@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wi-sense manager</title>
+<style>
+  :root {
+    --bg: #0f1216; --panel: #171b21; --line: #2a3039; --text: #e6e9ee; --muted: #8b95a3;
+    --accent: #4aa3ff; --ok: #3ecf8e; --warn: #f5b84a; --bad: #ff5d5d;
+    --tx: #f5b84a; --rx: #4aa3ff; --trx: #b57cff; --off: #59616d;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #f4f6f9; --panel: #ffffff; --line: #d9dee5; --text: #161a20; --muted: #5d6673; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 2; }
+  h1 { font-size: 16px; margin: 0; letter-spacing: .3px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
+  main { padding: 16px; display: grid; gap: 16px; max-width: 1400px; margin: 0 auto; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px; }
+  .ctl { display: flex; gap: 6px; align-items: center; color: var(--muted); }
+  input, select, button { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--bad); display: inline-block; }
+  .dot.on { background: var(--ok); }
+  .boards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+  .board { border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: grid; gap: 8px; }
+  .board.lost { opacity: .45; }
+  .board .top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .board .name { font-size: 18px; font-weight: 700; cursor: pointer; }
+  .meta { color: var(--muted); font-size: 12px; font-family: ui-monospace, Consolas, monospace; }
+  .roles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+  .roles button { padding: 6px 0; font-weight: 600; }
+  .roles button.sel[data-r=OFF] { background: var(--off); border-color: var(--off); color: #fff; }
+  .roles button.sel[data-r=TX] { background: var(--tx); border-color: var(--tx); color: #111; }
+  .roles button.sel[data-r=RX] { background: var(--rx); border-color: var(--rx); color: #fff; }
+  .roles button.sel[data-r=TRX] { background: var(--trx); border-color: var(--trx); color: #fff; }
+  table { border-collapse: collapse; width: 100%; font-size: 12px; font-variant-numeric: tabular-nums; }
+  td, th { text-align: left; padding: 2px 6px 2px 0; }
+  th { color: var(--muted); font-weight: 500; }
+  .links { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 12px; }
+  .link { border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+  .link .hd { display: flex; justify-content: space-between; margin-bottom: 6px; font-variant-numeric: tabular-nums; }
+  canvas { width: 100%; display: block; border-radius: 4px; background: #000; image-rendering: pixelated; }
+  canvas.spark { height: 40px; margin-top: 4px; background: transparent; border: 1px solid var(--line); }
+  .log { font-family: ui-monospace, Consolas, monospace; font-size: 12px; max-height: 220px; overflow: auto; white-space: pre-wrap; color: var(--muted); }
+  code, pre { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+  pre { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 10px; overflow: auto; }
+  .muted { color: var(--muted); }
+  .grow { flex: 1; }
+  @media (max-width: 520px) { .links { grid-template-columns: 1fr; } header { gap: 8px 12px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>wi-sense</h1>
+  <span class="ctl"><span id="conn" class="dot"></span><span id="connText">offline</span></span>
+  <label class="ctl">kanał <select id="ch"></select></label>
+  <label class="ctl">pakiety/s <input id="rate" type="number" min="1" max="200" style="width:70px"><button id="rateBtn">ustaw</button></label>
+  <span class="ctl"><button id="recBtn">●  nagrywanie</button><span id="recInfo"></span></span>
+  <span class="ctl grow"><input id="markText" placeholder="znacznik, np. 'osoba wchodzi'" style="width:100%"><button id="markBtn">zaznacz</button></span>
+</header>
+<main>
+  <section>
+    <h2>Płytki</h2>
+    <div id="boards" class="boards"><span class="muted">Szukam płytek…</span></div>
+  </section>
+  <section>
+    <h2>Live CSI (amplituda podnośnych, czas →)</h2>
+    <div id="links" class="links"><span class="muted">Brak danych. Ustaw jedną płytkę na TX i co najmniej jedną na RX.</span></div>
+  </section>
+  <section>
+    <h2>Zdarzenia</h2>
+    <div id="log" class="log"></div>
+  </section>
+  <section>
+    <h2>Dla zespołu: jak się podłączyć</h2>
+    <p class="muted">WebSocket JSON (stan, zdarzenia, CSI): <code id="wsUrl"></code><br>
+    Surowe linie (<code>host_ms,rx_mac,CSI_DATA,…</code>): <code id="wsLineUrl"></code><br>
+    REST: <code>GET /api/state</code>, <code>POST /api/cmd</code>, <code>GET /api/recordings</code>, <code>GET /recordings/&lt;plik&gt;</code></p>
+<pre>import asyncio, json, aiohttp
+async def main():
+    async with aiohttp.ClientSession() as s:
+        # header skips ngrok-free's browser warning page (harmless elsewhere)
+        async with s.ws_connect("<span class="wsUrl2"></span>",
+                                headers={"ngrok-skip-browser-warning": "1"}) as ws:
+            # await ws.send_json({"cmd": "roles", "roles": {"A": "TX", "B": "RX", "C": "RX"}})
+            async for m in ws:
+                d = json.loads(m.data)
+                if d["type"] == "csi":
+                    print(d["rx"], "&lt;-", d["tx"], d["rssi"], len(d["csi"]))
+asyncio.run(main())</pre>
+    <p class="muted">Pliki nagrań: <span id="files"></span></p>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const tokenQ = new URLSearchParams(location.search).get('token');
+const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+const wsBase = `${proto}://${location.host}/ws`;
+const withTok = (u) => tokenQ ? u + (u.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(tokenQ) : u;
+$('wsUrl').textContent = withTok(wsBase);
+$('wsLineUrl').textContent = withTok(wsBase + '?fmt=line');
+document.querySelectorAll('.wsUrl2').forEach(e => e.textContent = withTok(wsBase));
+for (let c = 1; c <= 13; c++) $('ch').add(new Option(c, c));
+
+let ws, state = null;
+const send = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
+
+function connect() {
+  ws = new WebSocket(withTok(wsBase));
+  ws.onopen = () => { $('conn').classList.add('on'); $('connText').textContent = 'online'; };
+  ws.onclose = () => { $('conn').classList.remove('on'); $('connText').textContent = 'offline'; setTimeout(connect, 1500); };
+  ws.onmessage = (e) => {
+    const d = JSON.parse(e.data);
+    if (d.type === 'csi') onCsi(d);
+    else if (d.type === 'state') { state = d; renderState(); if (d.events) d.events.forEach(addLog); }
+    else if (d.type === 'event') addLog(d);
+    else if (d.type === 'reply' && !d.ok) addLog({ t: Date.now(), kind: 'error', text: d.error });
+  };
+}
+
+// ---------- boards ----------
+function renderState() {
+  const el = $('boards');
+  const bs = state.boards;
+  if (!bs.length) { el.innerHTML = '<span class="muted">Nie widzę płytek. Sprawdź kabel USB i sterownik CP210x.</span>'; }
+  else el.innerHTML = bs.map(b => {
+    const peers = Object.entries(b.peers || {});
+    const st = b.stats || {};
+    return `<div class="board ${b.connected ? '' : 'lost'}">
+      <div class="top"><span class="name" data-rename="${b.id}" title="kliknij, aby zmienić nazwę">${esc(b.name || '?')}</span>
+        <span class="meta">${esc(b.port)} · ${esc(b.mac || '…')}</span></div>
+      <div class="roles">${['OFF','TX','RX','TRX'].map(r => `<button data-board="${b.id}" data-r="${r}" class="${b.role === r ? 'sel' : ''}">${r}</button>`).join('')}</div>
+      <div class="meta">kanał ${b.channel ?? '?'} · ${b.rate ?? '?'} pkt/s · filtr ${b.filter ?? '?'} · fw ${b.fw ?? '?'}${b.connected ? '' : ' · ODŁĄCZONA'}</div>
+      <table><tr><th>wysłane/s</th><th>błędy TX</th><th>zgubione w kolejce</th></tr>
+        <tr><td>${st.tx ?? '–'}</td><td>${st.txfail ?? '–'}</td><td>${st.qdrop ?? '–'}</td></tr></table>
+      ${peers.length ? `<table><tr><th>słyszy TX</th><th>ramki/s</th><th>CSI/s</th><th>zgubione</th><th>RSSI</th></tr>
+        ${peers.map(([m, p]) => `<tr><td>${esc(nameOf(m))}</td><td>${p.rx}</td><td>${p.csi}</td><td>${p.lost}</td><td>${p.rssi}</td></tr>`).join('')}</table>` : ''}
+    </div>`;
+  }).join('');
+  const first = bs.find(b => b.connected && b.channel);
+  if (first && document.activeElement !== $('ch')) $('ch').value = first.channel;
+  if (first && document.activeElement !== $('rate') && !$('rate').value) $('rate').value = first.rate;
+  const r = state.recording;
+  $('recBtn').textContent = r.enabled ? '■  zatrzymaj nagrywanie' : '●  nagrywaj';
+  $('recBtn').style.color = r.enabled ? 'var(--bad)' : '';
+  $('recInfo').textContent = `${mb(r.total_bytes)} / ${mb(r.max_total_bytes)} MB` + (r.file ? ` · ${r.file} (${mb(r.file_bytes)} MB)` : '');
+  $('connText').textContent = `online · klientów: ${state.clients.length}`;
+}
+const nameOf = (mac) => (state?.boards.find(b => b.mac === mac)?.name) || mac;
+const mb = (b) => (b / 1048576).toFixed(1);
+const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+// pointerdown, not click: the cards are re-rendered every second, so a click's mousedown and
+// mouseup can land on different (replaced) elements and the click event never fires
+$('boards').addEventListener('pointerdown', (e) => {
+  const btn = e.target.closest('button[data-r]');
+  if (btn) return send({ cmd: 'role', board: btn.dataset.board, role: btn.dataset.r });
+  const nm = e.target.closest('[data-rename]');
+  if (nm) { const n = prompt('Nowa nazwa płytki', nm.textContent); if (n) send({ cmd: 'rename', board: nm.dataset.rename, name: n }); }
+});
+$('ch').onchange = () => send({ cmd: 'channel', ch: +$('ch').value });
+$('rateBtn').onclick = () => send({ cmd: 'rate', rate: +$('rate').value });
+$('recBtn').onclick = () => send({ cmd: 'record', on: !state?.recording.enabled });
+$('markBtn').onclick = () => { const l = $('markText').value.trim(); if (l) { send({ cmd: 'mark', label: l }); $('markText').value = ''; } };
+$('markText').onkeydown = (e) => { if (e.key === 'Enter') $('markBtn').click(); };
+
+// ---------- events ----------
+function addLog(ev) {
+  const t = new Date(ev.t).toLocaleTimeString();
+  const rest = Object.entries(ev).filter(([k]) => !['t', 'type', 'kind'].includes(k)).map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' ');
+  const el = $('log');
+  el.textContent = `${t}  ${ev.kind}  ${rest}\n` + el.textContent.slice(0, 20000);
+}
+
+// ---------- live CSI waterfall ----------
+const W = 500, links = new Map();
+function getLink(d) {
+  const key = d.rx_mac + '|' + d.tx_mac;
+  let L = links.get(key);
+  if (L) return L;
+  if (!links.size) $('links').innerHTML = '';
+  const div = document.createElement('div');
+  div.className = 'link';
+  div.innerHTML = `<div class="hd"><b></b><span class="meta"></span></div><canvas width="${W}" height="128"></canvas><canvas class="spark" width="${W}" height="40"></canvas>`;
+  $('links').appendChild(div);
+  L = { div, title: div.querySelector('b'), meta: div.querySelector('.meta'), cv: div.querySelectorAll('canvas')[0], sp: div.querySelectorAll('canvas')[1],
+        pending: [], max: 1, prev: null, act: [], n: 0, t0: performance.now(), pps: 0, last: d };
+  L.ctx = L.cv.getContext('2d'); L.sctx = L.sp.getContext('2d');
+  links.set(key, L);
+  return L;
+}
+function onCsi(d) {
+  const L = getLink(d);
+  const n = d.csi.length >> 1, amp = new Float32Array(n);
+  let tot = 0, nz = 0;
+  for (let i = 0; i < n; i++) { const a = d.csi[2 * i], b = d.csi[2 * i + 1]; amp[i] = Math.hypot(a, b); if (amp[i]) { tot += amp[i]; nz++; } }
+  // per-packet normalisation removes the receiver's AGC gain jumps (view only; raw data is untouched)
+  const g = nz ? 20 * nz / tot : 1;
+  for (let i = 0; i < n; i++) amp[i] *= g;
+  // simple activity metric: mean |Δamp| between consecutive packets, normalised by mean amplitude
+  let s = 0, m = 0;
+  if (L.prev && L.prev.length === n) { for (let i = 0; i < n; i++) { s += Math.abs(amp[i] - L.prev[i]); m += amp[i]; } }
+  L.prev = amp;
+  L.act.push(m ? s / m : 0); if (L.act.length > W) L.act.shift();
+  L.pending.push(amp); L.n++; L.last = d;
+}
+const STOPS = [[0, 0, 4], [40, 11, 84], [101, 21, 110], [159, 42, 99], [212, 72, 66], [245, 125, 21], [250, 193, 39], [252, 255, 164]];
+function color(v) {
+  v = Math.max(0, Math.min(1, v)) * (STOPS.length - 1);
+  const i = Math.floor(v), f = v - i, a = STOPS[i], b = STOPS[Math.min(i + 1, STOPS.length - 1)];
+  return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+}
+function draw() {
+  const now = performance.now();
+  for (const L of links.values()) {
+    if (now - L.t0 > 1000) { L.pps = Math.round(L.n * 1000 / (now - L.t0)); L.n = 0; L.t0 = now; }
+    L.title.textContent = `${L.last.rx} ← ${L.last.tx}`;
+    L.meta.textContent = `${L.pps} pkt/s · RSSI ${L.last.rssi} dBm · ${L.last.len} B · kanał ${L.last.ch}`;
+    const k = L.pending.length;
+    if (!k) continue;
+    const H = L.cv.height, rows = L.pending[0].length || 1;
+    L.ctx.drawImage(L.cv, -k, 0);
+    const img = L.ctx.createImageData(k, H);
+    // colour = deviation of each subcarrier from its own slow moving average (static scene ≈ mid colour,
+    // motion = bright/dark streaks); null subcarriers stay black
+    L.pending.forEach((amp, x) => {
+      if (!L.mean || L.mean.length !== amp.length) L.mean = Float32Array.from(amp);
+      for (let i = 0; i < amp.length; i++) L.mean[i] += 0.01 * (amp[i] - L.mean[i]);
+      for (let y = 0; y < H; y++) {
+        const i = Math.floor(y * rows / H), mu = L.mean[i];
+        const v = mu < 1 ? 0 : 0.5 + (amp[i] - mu) / (mu * 0.6);
+        const c = color(v), o = (y * k + x) * 4;
+        img.data[o] = c[0]; img.data[o + 1] = c[1]; img.data[o + 2] = c[2]; img.data[o + 3] = 255;
+      }
+    });
+    L.ctx.putImageData(img, W - k, 0);
+    L.pending = [];
+    const sc = L.sctx, sh = L.sp.height, top = Math.max(0.05, ...L.act);
+    sc.clearRect(0, 0, W, sh); sc.strokeStyle = '#4aa3ff'; sc.beginPath();
+    L.act.forEach((v, i) => { const x = W - L.act.length + i, y = sh - 2 - (v / top) * (sh - 4); i ? sc.lineTo(x, y) : sc.moveTo(x, y); });
+    sc.stroke();
+  }
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+
+async function loadFiles() {
+  try {
+    const r = await fetch(withTok('/api/recordings')).then(r => r.json());
+    $('files').innerHTML = r.files.slice(-8).reverse().map(f => `<a href="${withTok('/recordings/' + f.name)}">${f.name}</a> (${mb(f.bytes)} MB)`).join(', ') || 'brak';
+  } catch { }
+}
+setInterval(loadFiles, 10000); loadFiles();
+connect();
+</script>
+</body>
+</html>

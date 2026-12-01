@@ -1,0 +1,6 @@
+# live recordings (rolling, up to 2 GB) — share via /recordings endpoint, not git
+data/recordings/
+manager/boards.json
+__pycache__/
+*.pyc
+.pytest_cache/

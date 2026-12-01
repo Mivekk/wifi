@@ -19,6 +19,8 @@ Według naszej wiedzy (niezweryfikowane) rząd rozważa obowiązkowe **zwalniani
 
 **Do weryfikacji:** treść i status propozycji (projekt rozporządzenia? zapowiedź?), progi prędkości, kategorie przejazdów, których dotyczy, harmonogram.
 
+**Weryfikacja 2026-12-01:** nie znaleźliśmy rządowej propozycji obowiązkowego zwalniania pociągów. Zwalnianie do 20 km/h przed przejazdami to protest Związku Zawodowego Maszynistów (11.09.2026) po katastrofie z 9.09.2026; minister infrastruktury zapowiedział w odpowiedzi pilne zaostrzenie kar dla kierowców. Fakty i źródła: `docs/outreach.md`.
+
 ## 2. Nasza propozycja
 
 **Wykrywać faktyczną blokadę przejazdu i reagować tylko wtedy, gdy ona istnieje** — zamiast spowalniać każdy pociąg przed każdym przejazdem.

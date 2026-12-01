@@ -1,0 +1,2 @@
+aiohttp>=3.9      # Apache-2.0 — HTTP server, WebSocket server/client
+pyserial>=3.5     # BSD-3-Clause — USB serial to the boards
