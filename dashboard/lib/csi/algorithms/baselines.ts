@@ -82,7 +82,9 @@ export class WiDetect extends FeatureAlgorithm {
   protected feature(frame: CsiFrame) {
     let mean = 0
     for (const a of frame.amplitude) mean += a / SUBCARRIER_COUNT
-    this.power.push(Float64Array.from(frame.amplitude, (a) => (a / (mean || 1)) ** 2))
+    this.power.push(
+      Float64Array.from(frame.amplitude, (a) => (a / (mean || 1)) ** 2)
+    )
     if (this.power.length > this.window) this.power.shift()
     if (++this.count % this.step || this.power.length < this.window) return null
     let sum = 0

@@ -27,14 +27,14 @@ const SERIES = {
   },
 }
 
-export type Draw = (
+type Draw = (
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number
 ) => void
 
 /** Canvas dopasowany do kontenera i gęstości pikseli; `draw` wołane przy każdej zmianie `version`. */
-export function AutoCanvas({
+function AutoCanvas({
   draw,
   version,
   className,

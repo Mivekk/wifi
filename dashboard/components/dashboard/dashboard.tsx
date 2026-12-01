@@ -18,7 +18,6 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import { AlgorithmComparison } from "@/components/dashboard/algorithms"
 import { ScoreChart, Spectrum, Waterfall } from "@/components/dashboard/charts"
 import { FresnelTable } from "@/components/dashboard/fresnel"
 import {
@@ -41,8 +40,7 @@ export function Dashboard() {
   const alarm = !!motion?.alarm
   const present = !!presence?.present
   // Brak ramek, utracony odbiornik albo zerwany strumień to nie „spokój”: czujnik nic nie widzi.
-  const links = tick?.links ?? []
-  const noData = !connected || stats?.rate === 0
+  const noData = !connected || (!!status?.txMac && stats?.rate === 0)
   const state = (active: string, idle: string) =>
     noData
       ? "brak danych"
@@ -56,14 +54,12 @@ export function Dashboard() {
         <div>
           <h1 className="text-lg font-medium tracking-tight">CSI Sensing</h1>
           <p className="font-mono text-xs text-muted-foreground">
-            {status?.port ?? "—"} · kanał {stats?.channel ?? "—"} ·{" "}
-            {links.length
-              ? links
-                  .map((l) => `${l.name} ${l.active ? `${l.rate}/s` : "brak"}`)
-                  .join(" · ")
-              : "szukam nadajników…"}
+            {status?.port ?? "—"} · kanał {stats?.channel ?? "—"} · nadajnik{" "}
+            {status?.txMac ?? "szukam…"}
             {stats && Object.keys(stats.types).length > 0
-              ? ` · ${Object.keys(stats.types).join(", ")}`
+              ? ` · ${Object.entries(stats.types)
+                  .map(([type, n]) => `${type} ${n}/s`)
+                  .join(" · ")}`
               : ""}
           </p>
         </div>
@@ -105,15 +101,9 @@ export function Dashboard() {
           </CardHeader>
           <CardContent className="font-mono text-xs text-muted-foreground">
             wynik {motion?.score?.toFixed(2) ?? "—"} / próg 1.00
-            {links[0] ? ` · ${links[0].motion.algorithm}` : ""}
-            {links.map((l) => (
-              <div
-                key={l.mac}
-                className={cn(l.motion.alarm && "text-rose-300")}
-              >
-                {l.name}: {fmt(l.motion.score)}
-              </div>
-            ))}
+            <br />
+            kształt {motion?.channels.amp?.toFixed(2) ?? "—"} · moc{" "}
+            {motion?.channels.rssi?.toFixed(2) ?? "—"}
           </CardContent>
         </Card>
         <Card
@@ -149,25 +139,25 @@ export function Dashboard() {
                 <br />
               </>
             ) : null}
-            {links.map((l) => (
-              <div
-                key={l.mac}
-                className={cn(l.presence.present && "text-amber-300")}
-              >
-                {l.name}: kształt {fmt(l.presence.channels.shape)} · moc{" "}
-                {fmt(l.presence.channels.rssi)}
-                {l.presence.channels.rate != null
-                  ? ` · MCS ${fmt(l.presence.channels.rate)}`
-                  : ""}
-              </div>
-            ))}
+            kształt {fmt(presence?.channels.shape)} · moc{" "}
+            {fmt(presence?.channels.rssi)}
+            {presence?.channels.rate != null
+              ? ` · MCS ${fmt(presence.channels.rate)}`
+              : ""}
+            <br />
+            <span className="opacity-60">
+              tylko podgląd: mikroruch {fmt(presence?.channels.micro)}
+              {presence?.channels.anchor != null
+                ? ` · odcisk ${fmt(presence.channels.anchor)}`
+                : ""}
+            </span>
           </CardContent>
         </Card>
         <Stat
           icon={<WifiIcon />}
-          label="Nadajniki"
+          label="Nadajnik"
           value={stats ? `${stats.rate}` : "—"}
-          unit={`pkt/s · RSSI ${links.map((l) => l.rssi ?? "—").join(" / ")} dBm`}
+          unit={`pkt/s · RSSI ${stats?.rssi ?? "—"} dBm`}
         />
         <Stat
           icon={<ActivityIcon />}
@@ -185,9 +175,8 @@ export function Dashboard() {
                 Wskaźnik ruchu
               </CardTitle>
               <CardDescription>
-                Wynik detektora z kafla „Ruch” (ESPectre MVS, a bez niego nasz:
-                PCA kształtu kanału i RSSI), odniesiony do progu z kalibracji ·
-                ostatnie 30 s
+                Zmiany kształtu kanału (PCA) i mocy (RSSI) w oknie 2 s,
+                odniesione do progu z kalibracji · ostatnie 30 s
               </CardDescription>
             </CardHeader>
             <CardContent className="h-36">
@@ -222,17 +211,10 @@ export function Dashboard() {
         </div>
         <ZoneMap
           presence={presence}
-          links={links}
           calibrated={calibrated}
           busy={!!status?.calibrating || noData}
         />
       </section>
-
-      <AlgorithmComparison
-        tick={tick}
-        history={history}
-        calibrated={calibrated}
-      />
 
       <FresnelTable channel={stats?.channel ?? null} />
 

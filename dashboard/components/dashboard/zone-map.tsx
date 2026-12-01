@@ -13,13 +13,7 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import type { Tick } from "@/lib/csi/engine"
-import {
-  describePosition,
-  GRID,
-  LINKS,
-  MIN_CONFIDENCE,
-  RX,
-} from "@/lib/csi/zone"
+import { describePosition, GRID, MIN_CONFIDENCE, RX, TX } from "@/lib/csi/zone"
 
 // Mapa strefy z lotu ptaka (współrzędne i ustawienie płytek: lib/csi/zone.ts). SVG ma viewBox 100×100, a pod nim leży
 // canvas z rozkładem pozycji (GRID × GRID komórek, rozmyty przy skalowaniu). Rozkład jest widoczny cały czas:
@@ -34,13 +28,10 @@ const toView = (p: { x: number; y: number }) => ({
 
 export function ZoneMap({
   presence,
-  links: linkTicks,
   calibrated,
   busy,
 }: {
   presence: Tick["presence"] | undefined
-  /** stan łączy (aktywne / bez ramek) do rysowania */
-  links: Tick["links"]
   calibrated: boolean
   /** trwa kalibracja albo nie ma danych: nauka punktów zablokowana */
   busy: boolean
@@ -90,8 +81,8 @@ export function ZoneMap({
     post({ action: "learn", x, y })
   }
 
+  const tx = toView(TX)
   const rx = toView(RX)
-  const links = linkTicks
 
   return (
     <Card className="h-full">
@@ -163,26 +154,17 @@ export function ZoneMap({
             >
               prawo
             </text>
-            {LINKS.map((link, i) => {
-              const tx = toView(link.tx)
-              // Łącze bez ramek (np. wyłączony nadajnik) rysujemy blado.
-              const on = links[i]?.active ?? true
-              return (
-                <g key={link.mac} opacity={on ? 1 : 0.35}>
-                  <line
-                    x1={tx.x}
-                    y1={tx.y}
-                    x2={rx.x}
-                    y2={rx.y}
-                    className="stroke-muted-foreground/40"
-                    strokeWidth={0.4}
-                    strokeDasharray="1.5 1.5"
-                  />
-                  <Node at={tx} label={link.name} />
-                </g>
-              )
-            })}
+            <line
+              x1={tx.x}
+              y1={tx.y}
+              x2={rx.x}
+              y2={rx.y}
+              className="stroke-muted-foreground/40"
+              strokeWidth={0.4}
+              strokeDasharray="1.5 1.5"
+            />
             <Node at={rx} label="odbiornik" labelAbove />
+            <Node at={tx} label="nadajnik" />
 
             {anchors.map((a) => {
               const v = toView(a)
@@ -270,7 +252,7 @@ export function ZoneMap({
                 ? `Obiekt: ${describePosition(estimate)} (pewność ${Math.round(estimate.confidence * 100)}%)`
                 : anchors.length
                   ? "Strefa pusta. Blady rozkład to podgląd modelu."
-                  : "Bez nauczonych punktów rozkład wynika tylko z fizyki łączy (pasy czułości wzdłuż linii nadajnik–odbiornik). Kliknij miejsce na mapie, dojdź tam w 5 s i stój nieruchomo do niskiego sygnału (5 s): każdy punkt go wyostrza."}
+                  : "Bez nauczonych punktów rozkład wynika tylko z fizyki łącza i jest symetryczny. Kliknij miejsce na mapie, dojdź tam w 5 s i stój nieruchomo do niskiego sygnału (5 s): każdy punkt go wyostrza."}
         </p>
         {curve.length > 0 && <LearningCurve curve={curve} />}
       </CardContent>

@@ -1,4 +1,4 @@
-import { GRID, LINKS, linkSensitivity, type Link } from "./zone"
+import { GRID, linkSensitivity } from "./zone"
 
 // Rozkład pozycji obiektu na siatce mapy: P(pozycja | bieżący profil).
 //
@@ -34,26 +34,21 @@ const cells = Array.from({ length: GRID * GRID }, (_, i) => ({
   y: (Math.floor(i / GRID) + 0.5) / GRID,
 }))
 
-const priorShape = (x: number, y: number, link: Link) =>
-  PRIOR_FLOOR + (1 - PRIOR_FLOOR) * linkSensitivity(x, y, link)
+const priorShape = (x: number, y: number) =>
+  PRIOR_FLOOR + (1 - PRIOR_FLOOR) * linkSensitivity(x, y)
 
-/** Rozkład pozycji z jednego łącza (`link` wyznacza fizyczne założenie wstępne: pas czułości tego łącza). */
-export function localize(
-  z: Float64Array,
-  anchors: Anchor[],
-  link: Link = LINKS[0]
-): Localization {
+export function localize(z: Float64Array, anchors: Anchor[]): Localization {
   const dims = z.length
   // Skala wariancji z nauczonych punktów (z poprawką na czułość w ich miejscu), w rozsądnych granicach.
   const tau2 = anchors.length
     ? clamp(
-        mean(anchors.map((a) => meanSquare(a.z) / priorShape(a.x, a.y, link))),
+        mean(anchors.map((a) => meanSquare(a.z) / priorShape(a.x, a.y))),
         4,
         400
       )
     : DEFAULT_TAU2
   const sd = (p: { x: number; y: number }) =>
-    Math.sqrt(tau2 * priorShape(p.x, p.y, link))
+    Math.sqrt(tau2 * priorShape(p.x, p.y))
   const kernel = (a: { x: number; y: number }, b: { x: number; y: number }) =>
     sd(a) *
     sd(b) *
@@ -74,7 +69,7 @@ export function localize(
 
   const logLik = cells.map((g) => {
     const k = anchors.map((a) => kernel(g, a))
-    let s2 = tau2 * priorShape(g.x, g.y, link)
+    let s2 = tau2 * priorShape(g.x, g.y)
     for (let i = 0; i < n; i++)
       for (let j = 0; j < n; j++) s2 -= k[i] * inv[i][j] * k[j]
     const variance = 1 + Math.max(s2, 0)
@@ -88,32 +83,7 @@ export function localize(
   })
 
   const top = Math.max(...logLik)
-  return summarize(Float64Array.from(logLik, (l) => Math.exp(l - top)))
-}
-
-/**
- * Łączy rozkłady z kilku łączy: zakładamy, że szum łączy jest niezależny, więc rozkład łączny to iloczyn
- * rozkładów (z równym założeniem wstępnym na siatce). Miejsca lustrzane dla jednego łącza drugie rozróżnia.
- */
-export function fuse(locs: Localization[]): Localization | null {
-  if (!locs.length) return null
-  if (locs.length === 1) return locs[0]
-  const joint = Float64Array.from(locs[0].probs, (_, i) =>
-    locs.reduce((p, l) => p * l.probs[i], 1)
-  )
-  // Gdy rozkłady się wykluczają (iloczyn ~0 wszędzie), wracamy do sumy, żeby nie dzielić przez zero.
-  if (joint.reduce((s, v) => s + v, 0) < 1e-300) {
-    return summarize(
-      Float64Array.from(locs[0].probs, (_, i) =>
-        locs.reduce((p, l) => p + l.probs[i], 0)
-      )
-    )
-  }
-  return summarize(joint)
-}
-
-/** Normalizuje wagi komórek do rozkładu i wyznacza najbardziej prawdopodobną komórkę oraz pewność. */
-function summarize(weights: Float64Array): Localization {
+  const weights = logLik.map((l) => Math.exp(l - top))
   const total = weights.reduce((s, w) => s + w, 0)
   const probs = Float64Array.from(weights, (w) => w / total)
   let best = 0

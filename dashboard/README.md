@@ -58,15 +58,16 @@ Zmienne środowiskowe (opcjonalne):
 - `pnpm eval <plik>` (`scripts/evaluate.ts`): odtwarza zrzut czarnej skrzynki lub surowy zrzut z portu
   (pierwsze 10 s = kalibracja, reszta = pusta strefa) przez warianty detektora ruchu i detektor obecności;
   wypisuje wyniki i fałszywe alarmy/min.
-- **Porównanie algorytmów** (`lib/csi/algorithms/`): na każdym łączu obok naszych detektorów działają
-  algorytmy z innych projektów i publikacji, na tych samych ramkach. Każdy kalibruje się sam przy
-  „Kalibruj pustą strefę” i podaje wynik względem własnego progu (1 = próg). Do tego głosowanie
-  „którykolwiek” i „co najmniej 2”. Karta „Porównanie algorytmów” pokazuje wyniki na żywo.
-  `pnpm compare <zrzut> [--quiet-after-cal S] [--quiet-end A:B] [--points] [--decimate N]` liczy na nagraniu
-  z etykietami wykryte dojścia i stania, fałszywe alarmy w ciszy, opóźnienie i AUC (`--decimate`: co N-ta ramka).
-  ESPectre (GPL-3.0) działa jako oryginalny kod w osobnym procesie Pythona z lokalnego katalogu `vendor/espectre/`
-  (w `.gitignore`, poza repozytorium); bez tego katalogu algorytm jest pomijany.
-- `components/dashboard`: wykresy ruchu i obecności (30 s), mapa strefy, porównanie algorytmów,
+- **Porównanie algorytmów offline** (`lib/csi/algorithms/`, `scripts/compare.ts`): nasze detektory i algorytmy
+  z innych projektów i publikacji na tych samych ramkach nagrania. Każdy kalibruje się sam na odcinku kalibracji
+  i podaje wynik względem własnego progu (1 = próg); do tego głosowanie „którykolwiek”, „co najmniej 2”
+  i „większość”. `pnpm compare <zrzut> [--quiet-after-cal S] [--quiet-end A:B] [--points] [--decimate N] [--tx MAC]`
+  liczy na nagraniu z etykietami wykryte dojścia i stania, fałszywe alarmy w ciszy, opóźnienie i AUC
+  (`--decimate`: co N-ta ramka). ESPectre (GPL-3.0) działa jako oryginalny kod w osobnym procesie Pythona
+  z lokalnego katalogu `vendor/espectre/` (w `.gitignore`, poza repozytorium); bez niego jest pomijany.
+  Dashboard tych algorytmów nie pokazuje. Wersja z porównaniem na żywo, trzema płytkami i ESPectre w kaflu „Ruch”
+  jest na gałęzi `algorytmy-3-plytki`.
+- `components/dashboard`: wykresy ruchu i obecności (30 s), mapa strefy, tabela szerokości strefy Fresnela,
   wodospad CSI (52 podnośne × 10 s), profil kanału (teraz vs. kalibracja).
 
 ## Zależności

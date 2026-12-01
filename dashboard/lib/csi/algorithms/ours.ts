@@ -3,8 +3,8 @@ import type { CsiFrame } from "../parse"
 import { PresenceDetector } from "../presence"
 import type { Algorithm, AlgorithmInfo } from "./types"
 
-// Nasze detektory w interfejsie porównania. Na żywo nakładka korzysta z tego samego obiektu, który napędza
-// główne kafle (engine.ts podaje mu ramki sam, więc `driven = false`); offline nakładka napędza własny obiekt.
+// Nasze detektory w interfejsie porównania. Nakładka napędza własny obiekt detektora (`driven = false` tylko wtedy,
+// gdy ramki podaje mu ktoś inny, jak w wersji na żywo na gałęzi algorytmy-3-plytki).
 
 export const OURS_MOTION: AlgorithmInfo = {
   id: "ours-motion",

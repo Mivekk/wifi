@@ -451,3 +451,24 @@ Wszystkie trzy pliki ponownie sprawdziłem `--dry-run`: aplikują się czysto. F
   - WiDetect w hali nie działa: już w pustej strefie autokorelacja ma medianę 0,64 (ludzie poza strefą).
   - Do decyzji, który algorytm (albo jakie głosowanie) wybrać do demo, potrzebne jest długie nagranie pustej strefy
     (≥ 2–3 min, operator daleko od płytek), bo 5–24 s ciszy nie wystarcza do pomiaru fałszywych alarmów.
+
+## 2026-12-01 — Powrót do jednego łącza, płytki naprzeciwko siebie
+- **Decyzja:** wracamy do stanu sprzed trzeciej płytki. Układ V i porównanie algorytmów na żywo nie poprawiły
+  wykrywania: środek strefy był martwy, a operator przy odbiorniku włączał obecność. Do tego dashboard się
+  skomplikował.
+- **Gdzie jest wersja z trzema płytkami:** gałąź `algorytmy-3-plytki`. Zawiera wiele łączy, porównanie algorytmów
+  na żywo, głos większości i ESPectre w kaflu „Ruch”.
+- **Jak odtworzony stan sprzed trzeciej płytki:**
+  - silnik z kopii zrobionej tuż przed przeróbką na wiele łączy;
+  - `zone.ts` z pełnego odczytu pliku sprzed przepisania;
+  - w `localize.ts`, `presence.ts`, `dashboard.tsx`, `zone-map.tsx`, `use-csi-stream.ts` i `charts.tsx`
+    cofnięte edycje z historii sesji, od najnowszej do najstarszej (prettier formatuje pliki, więc część
+    fragmentów dopasowano z pominięciem spacji, przecinków i średników).
+- **Co zostało:**
+  - biblioteka algorytmów i `pnpm compare` jako narzędzie offline (bez sekcji na dashboardzie);
+  - surowy bufor CSI w parserze (potrzebny ESPectre offline);
+  - tabela szerokości strefy Fresnela;
+  - firmware z filtrem kilku MAC: lista zawiera nasz nadajnik, więc z jednym nadajnikiem działa jak dawny
+    filtr jednego MAC i nie trzeba go wgrywać ponownie.
+- **Nowe ustawienie płytek:** odbiornik na środku górnej krawędzi strefy (przy laptopie), nadajnik na środku dolnej,
+  na jednej linii, a nie po przekątnej. Długość łącza na mapie 0,86 boku strefy.

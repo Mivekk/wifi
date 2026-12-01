@@ -110,7 +110,9 @@ class EspRadarCore {
   }
 
   push(frame: CsiFrame, now: number) {
-    const amp = new Float64Array(Math.ceil(frame.amplitude.length / SUBCARRIER_STEP))
+    const amp = new Float64Array(
+      Math.ceil(frame.amplitude.length / SUBCARRIER_STEP)
+    )
     for (let i = 0, k = 0; i < frame.amplitude.length; i += SUBCARRIER_STEP)
       amp[k++] = frame.amplitude[i]
     const ready = this.addToWindow({ t: now, amp })
@@ -129,7 +131,10 @@ class EspRadarCore {
       // przerwa w ramkach: okno do tej chwili (jeśli dość ramek), a nowe zaczyna się od tej ramki
       if (n > handleWindow / 3) ready = this.window.slice()
       this.window = []
-    } else if (n && (frame.t - this.window[0].t >= 2 * HANDLE_MS || n >= handleWindow)) {
+    } else if (
+      n &&
+      (frame.t - this.window[0].t >= 2 * HANDLE_MS || n >= handleWindow)
+    ) {
       if (n < handleWindow / 3) this.window = []
       else {
         ready = this.window.slice()
@@ -143,8 +148,12 @@ class EspRadarCore {
   /** handle_window = csi_handle_time / odstęp ramek × 2 (odstęp z ostatnich ramek, domyślnie 20 ms) */
   private handleWindow() {
     const w = this.window
-    const interval = w.length >= 2 ? (w[w.length - 1].t - w[0].t) / (w.length - 1) : 20
-    return Math.max(PCA_WINDOW, Math.round(HANDLE_MS / Math.max(interval, 1)) * 2)
+    const interval =
+      w.length >= 2 ? (w[w.length - 1].t - w[0].t) / (w.length - 1) : 20
+    return Math.max(
+      PCA_WINDOW,
+      Math.round(HANDLE_MS / Math.max(interval, 1)) * 2
+    )
   }
 
   private onWindow(frames: Frame[]) {
@@ -166,7 +175,8 @@ class EspRadarCore {
     let wanderCorr = 1
     if (this.training || this.templates.length) {
       wanderCorr = this.templates.length ? 0 : 1
-      for (const t of this.templates) wanderCorr = Math.max(wanderCorr, Math.abs(corr(t, profile)))
+      for (const t of this.templates)
+        wanderCorr = Math.max(wanderCorr, Math.abs(corr(t, profile)))
       if (this.training && !this.templates.length) wanderCorr = 1
     }
     if (this.training && this.profileCount >= 2)
@@ -185,12 +195,17 @@ class EspRadarCore {
     if (tr.jitterRing.length < 3) return wanderCorr
     const [first, second, third] = tr.jitterRing
     // pojedynczy spadek korelacji (skok jittera) w kalibracji pomijamy
-    if (first - second > OUTLIERS_THRESHOLD && third - second > OUTLIERS_THRESHOLD) return wanderCorr
+    if (
+      first - second > OUTLIERS_THRESHOLD &&
+      third - second > OUTLIERS_THRESHOLD
+    )
+      return wanderCorr
     if (tr.staticCorr > jitterCorr) tr.staticCorr = second
     let current = wanderCorr
     if (this.wanderLast < CORR_THRESHOLD) {
       // poprzedni profil słabo pasował do wzorców: zostaje nowym wzorcem (pierścień 10)
-      const prev = this.profiles[(this.profileCount + PCA_WINDOW - 2) % PCA_WINDOW]
+      const prev =
+        this.profiles[(this.profileCount + PCA_WINDOW - 2) % PCA_WINDOW]
       if (prev) {
         if (this.templates.length >= CORR_NUM) this.templates.shift()
         this.templates.push(prev)
@@ -219,25 +234,40 @@ class EspRadarCore {
     this.jitterBuff.push(this.jitter)
     if (this.wanderBuff.length > DECISION_BUFF) this.wanderBuff.shift()
     if (this.jitterBuff.length > DECISION_BUFF) this.jitterBuff.shift()
-    if (this.wanderBuff.length < RECENT || this.wanderThreshold === null || this.jitterThreshold === null) return
+    if (
+      this.wanderBuff.length < RECENT ||
+      this.wanderThreshold === null ||
+      this.jitterThreshold === null
+    )
+      return
     const sortedWander = [...this.wanderBuff].sort((a, b) => a - b)
     const keep = Math.floor(sortedWander.length * 0.5 + 0.5)
-    const wanderAvg = sortedWander.slice(0, keep).reduce((s, v) => s + v, 0) / keep
+    const wanderAvg =
+      sortedWander.slice(0, keep).reduce((s, v) => s + v, 0) / keep
     const sortedJitter = [...this.jitterBuff].sort((a, b) => a - b)
     const jitterMed = sortedJitter[Math.floor(sortedJitter.length / 2)]
     // someone: wander_avg · 0,15 > próg
-    this.someoneScore = this.wanderThreshold > 0
-      ? (wanderAvg * SOMEONE_SENSITIVITY) / this.wanderThreshold
-      : wanderAvg > 0 ? SCORE_CAP : 0
+    this.someoneScore =
+      this.wanderThreshold > 0
+        ? (wanderAvg * SOMEONE_SENSITIVITY) / this.wanderThreshold
+        : wanderAvg > 0
+          ? SCORE_CAP
+          : 0
     this.someone = this.someoneScore > 1
     // move: co najmniej 2 z 5 ostatnich: j·0,2 > próg albo (j·0,2 > mediana i j > 0,0002)
     const scores = this.jitterBuff.slice(-RECENT).map((j) => {
-      const absolute = this.jitterThreshold! > 0
-        ? (j * MOVE_SENSITIVITY) / this.jitterThreshold!
-        : j > 0 ? SCORE_CAP : 0
-      const relative = j > MOVE_MIN_JITTER
-        ? jitterMed > 0 ? (j * MOVE_SENSITIVITY) / jitterMed : SCORE_CAP
-        : 0
+      const absolute =
+        this.jitterThreshold! > 0
+          ? (j * MOVE_SENSITIVITY) / this.jitterThreshold!
+          : j > 0
+            ? SCORE_CAP
+            : 0
+      const relative =
+        j > MOVE_MIN_JITTER
+          ? jitterMed > 0
+            ? (j * MOVE_SENSITIVITY) / jitterMed
+            : SCORE_CAP
+          : 0
       return Math.min(SCORE_CAP, Math.max(absolute, relative))
     })
     scores.sort((a, b) => b - a)
@@ -332,7 +362,19 @@ export function createEspRadar(): Algorithm[] {
     },
   })
   return [
-    face(ESP_RADAR_JITTER, true, () => core.moveScore, () => core.move, () => core.jitterThreshold),
-    face(ESP_RADAR_WANDER, false, () => core.someoneScore, () => core.someone, () => core.wanderThreshold),
+    face(
+      ESP_RADAR_JITTER,
+      true,
+      () => core.moveScore,
+      () => core.move,
+      () => core.jitterThreshold
+    ),
+    face(
+      ESP_RADAR_WANDER,
+      false,
+      () => core.someoneScore,
+      () => core.someone,
+      () => core.wanderThreshold
+    ),
   ]
 }

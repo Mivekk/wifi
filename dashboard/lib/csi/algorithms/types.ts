@@ -2,7 +2,7 @@ import { median } from "../math"
 import type { CsiFrame } from "../parse"
 
 // Wspólny interfejs algorytmów wykrywania ruchu i obecności, uruchamianych równolegle na tych samych ramkach
-// (na żywo w engine.ts dla każdego łącza i offline w scripts/compare.ts). Każdy algorytm kalibruje się sam
+// offline w scripts/compare.ts (dashboard ich nie używa; wersja z wynikami na żywo: gałąź algorytmy-3-plytki). Każdy algorytm kalibruje się sam
 // na pustej strefie i podaje wynik względem własnego progu (1 = próg), więc wyniki różnych cech da się porównać.
 // Implementacje są nasze; pole `source` wskazuje, skąd pochodzi pomysł (projekt open source albo publikacja).
 
@@ -40,7 +40,11 @@ export interface Algorithm {
  */
 export function robustThreshold(
   values: number[],
-  { k = 8, floor = 1.5, min = 1e-6 }: { k?: number; floor?: number; min?: number } = {}
+  {
+    k = 8,
+    floor = 1.5,
+    min = 1e-6,
+  }: { k?: number; floor?: number; min?: number } = {}
 ) {
   const med = median(values)
   const mad = median(values.map((v) => Math.abs(v - med)))

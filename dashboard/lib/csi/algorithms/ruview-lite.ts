@@ -40,7 +40,9 @@ export class RuViewLite implements Algorithm {
   }
 
   get score() {
-    return this.threshold && this.volatility !== null ? this.volatility / this.threshold : null
+    return this.threshold && this.volatility !== null
+      ? this.volatility / this.threshold
+      : null
   }
 
   get active() {

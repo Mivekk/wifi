@@ -40,8 +40,8 @@ export function FresnelTable({ channel }: { channel: number | null }) {
         </CardTitle>
         <CardDescription>
           Pierwsza strefa dla łącza o długości 0–15 m (kanał {ch}, λ ={" "}
-          {(lambda * 100).toFixed(2)} cm). Tu ciało najsilniej zmienia CSI;
-          poza nią czułość szybko spada. Szerokość = 2 × promień, w cm.
+          {(lambda * 100).toFixed(2)} cm). Tu ciało najsilniej zmienia CSI; poza
+          nią czułość szybko spada. Szerokość = 2 × promień, w cm.
         </CardDescription>
       </CardHeader>
       <CardContent className="overflow-x-auto">

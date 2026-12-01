@@ -2,7 +2,7 @@ import { principalEnergy } from "./detector"
 import { localize, type Localization } from "./localize"
 import { median, normalize, quantile, std } from "./math"
 import { frameType, SUBCARRIER_COUNT, type CsiFrame } from "./parse"
-import { LINK_LENGTH, LINKS, type Link } from "./zone"
+import { LINK_LENGTH } from "./zone"
 
 // Detektor obecności i przybliżona lokalizacja. Czysta logika bez I/O, jak detector.ts.
 //
@@ -47,8 +47,6 @@ export type PresenceOptions = {
   exitScore: number
   learnGoMs: number
   learnHoldMs: number
-  /** łącze tego detektora: jego geometria daje fizyczne założenie wstępne lokalizacji */
-  link: Link
   /** okno średniego MCS ramek HT (jak okno profilu) */
   rateWindowMs: number
   /** najmniejsza liczona zmiana MCS (próg = max(margin · kwantyl 0,99 z kalibracji, ta wartość)) */
@@ -83,7 +81,6 @@ export const DEFAULT_PRESENCE_OPTIONS: PresenceOptions = {
   locRateWeight: 0.5,
   scoreChannels: ["shape", "rssi", "rate"],
   rateGatesAdaptation: false,
-  link: LINKS[0],
 }
 
 /** Dolne granice szumu (w jednostkach znormalizowanej amplitudy i dB). */
@@ -197,13 +194,6 @@ export class PresenceDetector {
   private nextAnchorId = 1
   /** błąd przewidywania kolejnych punktów przed ich nauczeniem, w odległościach nadajnik–odbiornik */
   private curve: number[] = []
-  /** ostatnio nauczony punkt i przewidywanie modelu tuż przed jego nauczeniem (do łącznej krzywej uczenia) */
-  lastLearned: {
-    id: number
-    x: number
-    y: number
-    before: Localization
-  } | null = null
   private learning: Learning | null = null
 
   constructor(options: Partial<PresenceOptions> = {}) {
@@ -312,7 +302,6 @@ export class PresenceDetector {
   }
 
   clearAnchors() {
-    this.lastLearned = null
     this.anchors = []
     this.curve = []
     this.learning = null
@@ -347,8 +336,7 @@ export class PresenceDetector {
       return c.value
     const value = localize(
       this.toZ(this.current, this.currentMcs),
-      this.anchorsZ(),
-      this.options.link
+      this.anchorsZ()
     )
     this.estimateCache = {
       current: this.current,
@@ -482,13 +470,8 @@ export class PresenceDetector {
     const fingerprint = l.sum.map((v) => v / l.blocks)
     const fpMcs = l.mcsN ? l.mcsSum / l.mcsN : null
     // Krzywa uczenia: gdzie model widział osobę, zanim poznał ten punkt.
-    const before = localize(
-      this.toZ(fingerprint, fpMcs),
-      this.anchorsZ(),
-      this.options.link
-    )
+    const before = localize(this.toZ(fingerprint, fpMcs), this.anchorsZ())
     this.curve.push(Math.hypot(before.x - l.x, before.y - l.y) / LINK_LENGTH)
-    this.lastLearned = { id: this.nextAnchorId, x: l.x, y: l.y, before }
     this.anchors.push({
       id: this.nextAnchorId++,
       x: l.x,

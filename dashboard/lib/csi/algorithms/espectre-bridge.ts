@@ -9,7 +9,8 @@ import type { Algorithm, AlgorithmInfo } from "./types"
 
 // Most do ESPectre (github.com/francescopace/espectre, GPL-3.0-only): oryginalny detektor MVS w Pythonie
 // działa w osobnym procesie (vendor/espectre/worker.py, jeden proces na łącze), a my wymieniamy z nim JSON-y
-// przez stdin/stdout. Kod ESPectre i proces pośredniczący leżą tylko lokalnie (katalog w .gitignore),
+// przez stdin/stdout. scripts/compare.ts używa ścieżki i strojenia stąd; klasa EspectreBridge (na żywo) czeka
+// na ponowne podpięcie do silnika (gałąź algorytmy-3-plytki). Kod ESPectre i proces pośredniczący leżą tylko lokalnie (katalog w .gitignore),
 // więc repozytorium nie zawiera kodu GPL; bez tego katalogu algorytm jest po prostu niedostępny.
 
 export const ESPECTRE_DIR =
@@ -53,14 +54,20 @@ export class EspectreBridge implements Algorithm {
 
   constructor() {
     if (!espectreAvailable()) return
-    const proc = spawn("python3", ["-I", ESPECTRE_WORKER, JSON.stringify(ESPECTRE_CONFIG)], {
-      stdio: ["pipe", "pipe", "ignore"],
-    })
+    const proc = spawn(
+      "python3",
+      ["-I", ESPECTRE_WORKER, JSON.stringify(ESPECTRE_CONFIG)],
+      {
+        stdio: ["pipe", "pipe", "ignore"],
+      }
+    )
     proc.on("error", () => this.stop(proc))
     proc.on("exit", () => this.stop(proc))
     // proces mógł się zakończyć: bez obsługi błąd zapisu (EPIPE) zatrzymałby silnik
     proc.stdin.on("error", () => this.stop(proc))
-    createInterface({ input: proc.stdout }).on("line", (line) => this.onLine(line))
+    createInterface({ input: proc.stdout }).on("line", (line) =>
+      this.onLine(line)
+    )
     this.proc = proc
   }
 
