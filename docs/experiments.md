@@ -348,3 +348,106 @@ Wszystkie trzy pliki ponownie sprawdziłem `--dry-run`: aplikują się czysto. F
     „w długościach łącza” nie są porównywalne między układami. Dalej podajemy je w bokach strefy.
 - **Do zrobienia:** nagranie z etykietami w układzie V (ten sam protokół) i porównanie z nagraniem 2: wykryte dojścia
   (było 4 z 12), obecność (10 z 12), błąd lokalizacji. Zestaw testowy i `scripts/evaluate.ts` trzeba rozszerzyć o wiele łączy.
+
+## 2026-12-01 — Układ V na żywo: środek strefy jest martwy, operator przy odbiorniku włącza obecność
+- **Dane:** zrzut czarnej skrzynki `data/dumps/2026-12-01T17-11-39-555Z.log` (10 min): kalibracja i 5 punktów
+  nauczonych przez użytkownika. Odtworzenie przez detektory każdego łącza osobno (czas z zegara ESP32).
+- **Wyniki w punktach** (ruch: maksimum w czasie dojścia; obecność: mediana w czasie stania; wynik 1 = próg; łącze 1 / łącze 2):
+
+| Punkt | Ruch | Obecność | RSSI [dBm] |
+|---|---|---|---|
+| (0,48; 0,57) środek | 0,54 / 0,51 | 2,30 / 1,64 | −67 / −66 |
+| (0,90; 0,86) przy nadajniku 2 | 0,67 / **1,68** | 2,16 / **5,65** | −68 / **−80** |
+| (0,08; 0,86) przy nadajniku 1 | **1,96** / 0,63 | **7,73** / 1,74 | **−76** / −68 |
+| (0,47; 0,77) dół, środek | 0,82 / 0,55 | 2,07 / 2,02 | −67 / −67 |
+| (0,49; 0,17) przy odbiorniku | **1,11** / 0,51 | **4,43** / 2,15 | **−73** / −68 |
+| operator przy laptopie (40 s) | 0,78 / 0,64 | 1,63 / 1,69 | −67 / −67 |
+| pusto tuż po kalibracji | — | 0,54 / 0,23 | −66 / −68 |
+
+- **Wnioski:**
+  - Przy każdej płytce ciało zasłania antenę (RSSI −8…−14 dB), więc ruch i obecność są wykrywane z dużym zapasem.
+  - Środek litery V (punkty 1 i 4) leży ~0,2 boku strefy od obu linii: dojście daje tyle co pusta strefa.
+    Pas czułości łącza jest węższy, niż zakłada model w `zone.ts`.
+  - Odbiornik jest wspólnym końcem obu łączy, a laptop stoi obok niego. Operator przy laptopie podnosi obecność
+    do 1,6–1,7 progu na obu łączach, czyli prawie tyle co stanie na środku strefy. Po powrocie do laptopa
+    obecność była więc włączona cały czas.
+- **Eksperyment: faza CSI.** Ta sama cecha ruchu (PCA w oknie 2 s) na zespolonym CSI z usuniętym nachyleniem fazy
+  i fazą wspólną (osobno dla każdej połówki pasma) zamiast samej amplitudy. Dojście na środek: 0,77 zamiast 0,54
+  (łącze 1), ale operator przy laptopie też wzrósł (0,89 zamiast 0,76), a drugi punkt środkowy 0,89 zamiast 0,86.
+  Brak rozdzielenia, więc **odrzucone**: to geometria, a nie cecha.
+- **Jakość portu przy dwóch nadajnikach (100 linii/s):** ~1000 uszkodzonych linii w 10 min, w paczkach
+  (do 24% linii w oknie 10 s). Ścisły parser je odrzuca, więc nie psują wyników. Prawdopodobna przyczyna:
+  przepełnienie bufora po stronie hosta, gdy pętla zdarzeń Node jest zajęta. Do sprawdzenia.
+  W zrzucie są też dwa restarty odbiornika z `reset_reason=1` (włączenie zasilania), czyli odłączenie
+  albo zanik zasilania na USB, a nie awaria firmware.
+- **Co dalej:** laptop i operator ≥ 2 m od odbiornika (przedłużacz USB) i płytki ustawione tak, żeby linie łączy
+  przechodziły tam, gdzie ma chodzić intruz.
+
+## 2026-12-01 — Czy więcej ramek na sekundę dałoby lepsze wyniki? (pomiar przez decymację)
+- **Pytanie:** fair play każe trzymać niski packet rate. Czy to on ogranicza wykrywanie?
+- **Metoda:** `pnpm compare <nagranie> --decimate N` odtwarza co N-tą ramkę każdego łącza. Okna algorytmów są
+  przeskalowane do tego samego czasu (bloki ~100 ms, okna 2 s i 3 s), więc zmienia się tylko liczba ramek uśrednianych w oknie.
+- **Wyniki** (wykryte dojścia: wynik ruchu > 1 w czasie dojścia; obecność: mediana ostatnich 2 s stania > 1):
+
+| Ramek/s na łącze | Nagranie 2: dojścia (nasz / RSSI / głosowanie „którykolwiek”) | Nagranie 2: obecność (AUC) | Układ V: dojścia (nasz) | Układ V: obecność |
+|---|---|---|---|---|
+| 50 | 3/12 · 7/12 · 9/12 | 9/12 (0,98) | 3/5 | 5/5 |
+| 25 | 3/12 · 7/12 · 9/12 | 10/12 (0,99) | 3/5 | 5/5 |
+| 10 | 3/12 · 7/12 · 9/12 | 8/12 (0,98) | 1/5 | 5/5 |
+
+- **Wniosek:**
+  - Między 25 a 50 ramkami/s nie ma różnicy. Przy 10/s ruch w układzie V traci dwa dojścia z pięciu.
+  - Próg wyznacza prawdziwy ruch w hali uchwycony w kalibracji, a nie szum pojedynczej ramki: biały szum jest
+    10–20× poniżej progu. Więcej ramek uśrednia tylko ten szum, więc łamanie fair play (np. 200+ ramek/s)
+    nic by nie dało.
+  - W drugą stronę: możemy zejść do 25 ramek/s na nadajnik (razem 50 zamiast 100) bez straty.
+  - WiDetect jako jedyny wyraźnie zależy od częstotliwości (autokorelacja przy opóźnieniu jednej ramki),
+    ale w hali i tak nie rozróżnia dojść od ciszy.
+
+## 2026-12-01 — Porównanie z algorytmami open source i z publikacji
+- **Cel:** sprawdzić, czy gotowe algorytmy wykrywają lepiej niż nasze, na tych samych ramkach i z tą samą kalibracją.
+- **Algorytmy** (`dashboard/lib/csi/algorithms/`, źródła i licencje w `dashboard/README.md`):
+  - esp-radar z esp-csi (Espressif, Apache-2.0): `waveform_jitter` do ruchu i `waveform_wander` do obecności.
+    Przeniesione z kodu źródłowego 0.3.0, bo nowsze wersje mają obliczenia tylko w bibliotece binarnej.
+  - ESPectre MVS (GPL-3.0): oryginalny kod 2.8.0 w osobnym procesie, tylko lokalnie.
+  - RuView Radar Lite (MIT).
+  - WiDetect (publikacja z 2019 r.) i odchylenie RSSI.
+  - Nasz pierwszy detektor ruchu (v1) jako punkt odniesienia oraz głosowanie „którykolwiek” i „co najmniej 2”.
+- **Wyszukiwanie:** subagent przejrzał esp-csi, rejestr komponentów ESP i GitHub. Odrzucone:
+  - projekty bez licencji (WaveSight, kittyofheaven/csi-esp32-motion-detection, thu4n/ESP32-WiFi-Sensing);
+  - binarny Cardputer-ADV-CSI-Radar;
+  - RuView, bo liczy wariancję surowej fazy, a jego README samo wycofuje wcześniejsze wyniki;
+  - narzędzia tylko do zbierania danych.
+- **Nagranie 2** (jedno łącze po przekątnej, 12 dojść, cisza 24 s):
+
+| Ruch | Wykryte dojścia | Opóźnienie | Cisza: czas ponad progiem | AUC dojście vs cisza |
+|---|---|---|---|---|
+| Nasz (PCA + RSSI) | 3/12 | 0,1 s | 0% | 0,60 |
+| Nasz v1 | 5/12 | 1,0 s | 0% | 0,64 |
+| Odchylenie RSSI | 7/12 | 0,8 s | 0% | 0,77 |
+| WiDetect | 2/12 | 0,1 s | 0% | 0,49 |
+| esp-radar `waveform_jitter` | 6/12 | 1,9 s | 7% | 0,46 |
+| RuView Radar Lite | 0/12 | — | 0% | 0,65 |
+| ESPectre MVS | 6/12 | 1,0 s | 8% | 0,70 |
+| Głosowanie: którykolwiek | 10/12 | 1,9 s | 13% | 0,68 |
+| Głosowanie: co najmniej 2 | 5/12 | 0,1 s | 2% | 0,67 |
+
+| Obecność | Wykryte stania | Cisza: czas ponad progiem | AUC stanie vs cisza |
+|---|---|---|---|
+| Nasza (kształt + RSSI) | 9/12 | 0% | 0,98 |
+| esp-radar `waveform_wander` | 12/12 | 68% | 0,95 |
+
+- **Układ V** (dwa łącza, 5 punktów, cisza tylko 5 s):
+  - wykryte dojścia: ESPectre 4/5; nasz 3/5; odchylenie RSSI 3/5; v1, WiDetect, `waveform_jitter` i RuView po 2/5;
+  - ESPectre jako jedyny wykrył dojście na dół, pośrodku (1,99 progu);
+  - środka V (0,48; 0,57) nie wykrył żaden algorytm: najwyżej 0,84 progu;
+  - obecność 5/5 i u nas, i w `waveform_wander`, ale operator przy odbiorniku też ją włączał (wcześniejszy wpis).
+- **Wnioski:**
+  - Żaden algorytm nie jest wyraźnie lepszy na obu nagraniach.
+  - Wyższa czułość (ESPectre, `waveform_jitter`) idzie w parze z czasem ponad progiem w ciszy: 7–8% zamiast 0%.
+    Ich progi to P95 × 1,1 i 5 × maksimum z kalibracji, a nasz mediana + 8·MAD.
+  - `waveform_wander` łapie wszystkie stania, ale w hali jego próg (6,7 × średni wander z kalibracji) daje 68%
+    fałszywej obecności, bo tło dryfuje, a wzorce pustej strefy są zamrożone po kalibracji.
+  - WiDetect w hali nie działa: już w pustej strefie autokorelacja ma medianę 0,64 (ludzie poza strefą).
+  - Do decyzji, który algorytm (albo jakie głosowanie) wybrać do demo, potrzebne jest długie nagranie pustej strefy
+    (≥ 2–3 min, operator daleko od płytek), bo 5–24 s ciszy nie wystarcza do pomiaru fałszywych alarmów.

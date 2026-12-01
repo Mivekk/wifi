@@ -18,7 +18,9 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import { AlgorithmComparison } from "@/components/dashboard/algorithms"
 import { ScoreChart, Spectrum, Waterfall } from "@/components/dashboard/charts"
+import { FresnelTable } from "@/components/dashboard/fresnel"
 import {
   CalibrateButton,
   CalibrationBanner,
@@ -103,6 +105,7 @@ export function Dashboard() {
           </CardHeader>
           <CardContent className="font-mono text-xs text-muted-foreground">
             wynik {motion?.score?.toFixed(2) ?? "—"} / próg 1.00
+            {links[0] ? ` · ${links[0].motion.algorithm}` : ""}
             {links.map((l) => (
               <div
                 key={l.mac}
@@ -182,8 +185,9 @@ export function Dashboard() {
                 Wskaźnik ruchu
               </CardTitle>
               <CardDescription>
-                Zmiany kształtu kanału (PCA) i mocy (RSSI) w oknie 2 s,
-                odniesione do progu z kalibracji · ostatnie 30 s
+                Wynik detektora z kafla „Ruch” (ESPectre MVS, a bez niego nasz:
+                PCA kształtu kanału i RSSI), odniesiony do progu z kalibracji ·
+                ostatnie 30 s
               </CardDescription>
             </CardHeader>
             <CardContent className="h-36">
@@ -223,6 +227,14 @@ export function Dashboard() {
           busy={!!status?.calibrating || noData}
         />
       </section>
+
+      <AlgorithmComparison
+        tick={tick}
+        history={history}
+        calibrated={calibrated}
+      />
+
+      <FresnelTable channel={stats?.channel ?? null} />
 
       <section className="grid gap-4 md:grid-cols-3">
         <Card className="md:col-span-2">

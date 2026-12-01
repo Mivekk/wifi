@@ -18,6 +18,8 @@ export type CsiFrame = {
   localTimestamp: number
   /** amplituda na użytecznych podnośnych LLTF, uporządkowana od -26 do +26 (bez DC) */
   amplitude: Float32Array
+  /** surowy bufor CSI z linii (128 × int8, pary urojona/rzeczywista), dla algorytmów porównawczych */
+  raw: Int8Array
 }
 
 // Firmware (SHOULD_COLLECT_ONLY_LLTF) wypisuje tylko pierwsze 128 bajtów, czyli LLTF, także dla ramek HT40.
@@ -108,6 +110,7 @@ export function parseCsiLine(line: string): CsiFrame | null {
     channel,
     localTimestamp,
     amplitude,
+    raw: Int8Array.from(raw),
   }
 }
 

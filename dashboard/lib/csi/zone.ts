@@ -1,9 +1,9 @@
 // Geometria mapy strefy, wspólna dla serwera (lokalizacja) i UI (rysowanie).
 // Współrzędne mapy 0..1: x od lewej do prawej, y od góry do dołu (jak na ekranie).
-// Ustawienie w literę V: odbiornik na środku górnej krawędzi strefy (przy laptopie), nadajnik 1 w lewym dolnym rogu,
-// nadajnik 2 (trzecia płytka) w prawym dolnym rogu. Dwa łącza pod różnymi kątami łamią lustrzaną symetrię jednego
-// łącza: przy jednym łączu po przekątnej prawy dolny róg mylił się z lewym górnym (nagranie 2, 2026-12-01).
-// Zmiana ustawienia płytek = zmiana pozycji poniżej (np. odbiornik przy dolnej krawędzi: RX.y = 0.93, nadajniki y = 0.07).
+// Jedno łącze (2026-12-01, po teście z trzecią płytką): odbiornik na środku górnej krawędzi strefy (przy laptopie),
+// nadajnik 1 w lewym dolnym rogu. Drugi nadajnik (TX2) zostaje zdefiniowany: żeby wrócić do układu V
+// (dwa łącza łamią lustrzaną symetrię jednego), dopisz go z powrotem do LINKS.
+// Zmiana ustawienia płytek = zmiana pozycji poniżej.
 
 export type Point = { x: number; y: number }
 export type Link = {
@@ -19,9 +19,15 @@ export const RX: Point = { x: 0.5, y: 0.07 }
 export const TX: Point = { x: 0.07, y: 0.93 }
 export const TX2: Point = { x: 0.93, y: 0.93 }
 
+export const LINK_TX2: Link = {
+  name: "nadajnik 2",
+  mac: "48:9D:31:2F:BC:C8",
+  tx: TX2,
+  rx: RX,
+}
+
 export const LINKS: Link[] = [
   { name: "nadajnik 1", mac: "1C:8F:57:3B:5F:B8", tx: TX, rx: RX },
-  { name: "nadajnik 2", mac: "48:9D:31:2F:BC:C8", tx: TX2, rx: RX },
 ]
 
 const lengthOf = (link: Link) =>

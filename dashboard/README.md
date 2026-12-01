@@ -30,10 +30,10 @@ Zmienne środowiskowe (opcjonalne):
   3. kanał **kształtu**: energia 2 składowych głównych (PCA) okna 2 s, bo ruch zmienia podnośne w skorelowany sposób,
   4. kanał **mocy**: zmienność RSSI w oknie 2 s,
   5. kalibracja pustej strefy tylko na żądanie (przycisk: 5 s na odejście, potem 15 s pomiaru, razem z detektorem
-     obecności). Jakość jest sprawdzana: jeśli powolna zmienność przekracza 1,6× biały szum (pusta strefa ~1,2×),
-     UI ostrzega, że ktoś się ruszał. Ostrzeżenie pojawia się też po restarcie odbiornika i po przerwie w danych > 10 s;
-     próg = max(mediana + 8·MAD, 1,5·mediana) osobno dla kanałów,
-     wynik = max(wartość / próg), alarm po 2 blokach powyżej progu, gaśnie po 1 s poniżej 0,8.
+     obecności). Jakość jest sprawdzana: jeśli najwyższa wartość cechy ruchu w kalibracji przekracza 3,5× jej medianę,
+     UI ostrzega, że ktoś przeszedł przez strefę. Ostrzeżenie pojawia się też po restarcie odbiornika i po przerwie
+     w danych > 10 s; próg = max(mediana + 8·MAD, 1,5·mediana) osobno dla kanałów (RSSI co najmniej 2,8 dB),
+     wynik = max(wartość / próg), alarm po 2 blokach powyżej progu, gaśnie po 4 s poniżej 0,8.
   6. kalibracja i przerwa w ramkach > 3 s (np. przestawiony nadajnik) zerują historię detektora;
      brak ramek od nadajnika UI pokazuje jako „brak danych”, a nie „spokój”.
 - `lib/csi/presence.ts`: detektor **obecności** (także nieruchomej osoby lub przedmiotu) i lokalizacja:
@@ -49,17 +49,25 @@ Zmienne środowiskowe (opcjonalne):
     prawdopodobieństwa pozycji na siatce 25×25. Każdy współczynnik odchyłki to proces gaussowski nad mapą:
     bez nauczonych punktów założenie wynika tylko z fizyki łącza (czułość największa przy linii, najszerszy pas
     w połowie drogi), więc rozkład jest symetrycznym pasem. Jedno łącze nie odróżnia lewej strony od prawej
-    ani strony nadajnika od odbiornika. Każdy punkt nauczony kliknięciem na mapie (5 s na dojście, 3 s stania)
+    ani strony nadajnika od odbiornika. Każdy punkt nauczony kliknięciem na mapie (5 s na dojście, 5 s stania)
     łamie tę symetrię i wyostrza rozkład. Miejsce wskazujemy dopiero przy pewności ≥ 15%,
   - **krzywa uczenia**: przy każdym nowym punkcie zapisujemy, gdzie model widział osobę, zanim go poznał
     (błąd w odległościach nadajnik–odbiornik), widoczna pod mapą.
-- **Czarna skrzynka**: serwer trzyma ostatnie 5 min surowych linii CSI i zdarzeń (kalibracja, nauka punktów,
+- **Czarna skrzynka**: serwer trzyma ostatnie 10 min surowych linii CSI i zdarzeń (kalibracja, nauka punktów,
   włączenia/wyłączenia obecności i alarmu). `POST /api/dump` zapisuje je do `data/dumps/` (poza gitem).
 - `pnpm eval <plik>` (`scripts/evaluate.ts`): odtwarza zrzut czarnej skrzynki lub surowy zrzut z portu
   (pierwsze 10 s = kalibracja, reszta = pusta strefa) przez warianty detektora ruchu i detektor obecności;
   wypisuje wyniki i fałszywe alarmy/min.
-- `components/dashboard`: wykresy ruchu i obecności (30 s), mapa strefy, wodospad CSI (52 podnośne × 10 s),
-  profil kanału (teraz vs. kalibracja).
+- **Porównanie algorytmów** (`lib/csi/algorithms/`): na każdym łączu obok naszych detektorów działają
+  algorytmy z innych projektów i publikacji, na tych samych ramkach. Każdy kalibruje się sam przy
+  „Kalibruj pustą strefę” i podaje wynik względem własnego progu (1 = próg). Do tego głosowanie
+  „którykolwiek” i „co najmniej 2”. Karta „Porównanie algorytmów” pokazuje wyniki na żywo.
+  `pnpm compare <zrzut> [--quiet-after-cal S] [--quiet-end A:B] [--points] [--decimate N]` liczy na nagraniu
+  z etykietami wykryte dojścia i stania, fałszywe alarmy w ciszy, opóźnienie i AUC (`--decimate`: co N-ta ramka).
+  ESPectre (GPL-3.0) działa jako oryginalny kod w osobnym procesie Pythona z lokalnego katalogu `vendor/espectre/`
+  (w `.gitignore`, poza repozytorium); bez tego katalogu algorytm jest pomijany.
+- `components/dashboard`: wykresy ruchu i obecności (30 s), mapa strefy, porównanie algorytmów,
+  wodospad CSI (52 podnośne × 10 s), profil kanału (teraz vs. kalibracja).
 
 ## Zależności
 
@@ -74,3 +82,13 @@ Zmienne środowiskowe (opcjonalne):
 | [next-themes](https://github.com/pacocoursey/next-themes) | MIT |
 | [node-serialport](https://github.com/serialport/node-serialport) | MIT |
 | [tsx](https://github.com/privatenumber/tsx) (dev, `pnpm eval`) | MIT |
+
+### Algorytmy porównawcze (źródła i licencje)
+
+| Algorytm | Źródło | Licencja oryginału | Jak użyty |
+|---|---|---|---|
+| esp-radar: `waveform_jitter` (ruch), `waveform_wander` (obecność) | [espressif/esp-csi](https://github.com/espressif/esp-csi), components/esp-radar 0.3.0 (commit cc30738) i examples/esp-radar/console_test | Apache-2.0 ([tekst](lib/csi/algorithms/esp-radar.LICENSE)) | przeniesiony do TypeScript, zmiany opisane w nagłówku `lib/csi/algorithms/esp-radar.ts` |
+| RuView Radar Lite | [x1958075990h-pixel/RuView_Radar_Lite](https://github.com/x1958075990h-pixel/RuView_Radar_Lite) (app.py) | MIT ([tekst](lib/csi/algorithms/ruview-lite.LICENSE)) | przeniesiony do TypeScript |
+| ESPectre: MVS | [francescopace/espectre](https://github.com/francescopace/espectre), tag 2.8.0, micro-espectre/src | GPL-3.0-only | tylko lokalnie, do testów: oryginalny kod w osobnym procesie (`vendor/espectre/`, nie w repozytorium) |
+| WiDetect (autokorelacja mocy CSI) | Zhang i in., *WiDetect: Robust Motion Detection with a Statistical Electromagnetic Model*, ACM IMWUT 3(3), 2019, [doi:10.1145/3351280](https://doi.org/10.1145/3351280) | publikacja, bez kodu | własna implementacja |
+| Odchylenie RSSI | klasyczna metoda (np. Youssef i in., *Challenges: Device-free Passive Localization for Wireless Environments*, MobiCom 2007) | publikacja, bez kodu | własna implementacja |

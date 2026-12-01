@@ -3,6 +3,11 @@ import path from "node:path"
 
 import { ReadlineParser, SerialPort } from "serialport"
 
+import {
+  comparisonFor,
+  type Algorithm,
+  type AlgorithmInfo,
+} from "./algorithms"
 import { MotionDetector } from "./detector"
 import { FrameFilter } from "./filter"
 import { fuse, type Localization } from "./localize"
@@ -62,7 +67,8 @@ export type LinkTick = {
   rate: number
   retryRate: number
   rssi: number | null
-  motion: { score: number | null; alarm: boolean }
+  /** detektor głównego kafla (ESPectre albo nasz, gdy ESPectre niedostępny) */
+  motion: { score: number | null; alarm: boolean; algorithm: string }
   presence: {
     score: number | null
     present: boolean
@@ -75,6 +81,14 @@ export type LinkTick = {
       rate: number | null
     }
   }
+}
+
+export type AlgorithmTick = {
+  info: AlgorithmInfo
+  /** wynik łączny: maksimum po łączach z ramkami i kalibracją algorytmu; stan z któregokolwiek łącza */
+  score: number | null
+  active: boolean
+  links: { score: number | null; active: boolean; calibrated: boolean }[]
 }
 
 export type Tick = {
@@ -96,6 +110,8 @@ export type Tick = {
     channel: number | null
   }
   links: LinkTick[]
+  /** wszystkie algorytmy (nasze i porównawcze) uruchomione równolegle na tych samych ramkach */
+  algorithms: AlgorithmTick[]
   /** wynik łączny: maksimum po łączach, alarm z któregokolwiek łącza */
   motion: { score: number | null; alarm: boolean }
   presence: {
@@ -136,6 +152,8 @@ class LinkState {
   readonly filter: FrameFilter
   motion = new MotionDetector({ calibrationMs: CALIBRATION_MS })
   presence: PresenceDetector
+  /** nasze detektory (te same obiekty co wyżej) i algorytmy porównawcze */
+  algorithms: Algorithm[]
   ownTimes: number[] = []
   retryTimes: number[] = []
   types: { t: number; type: string }[] = []
@@ -149,6 +167,7 @@ class LinkState {
     // Wszystkie typy ramek nadajnika: detektory same rozdzielają profile typów.
     this.filter = new FrameFilter(link.mac, true)
     this.presence = new PresenceDetector({ link })
+    this.algorithms = comparisonFor(this.motion, this.presence)
   }
 
   active(now: number) {
@@ -235,6 +254,7 @@ class CsiEngine {
       l.stale = false
       l.motion.calibrate(now, CALIBRATION_MS)
       l.presence.calibrate(now, CALIBRATION_MS)
+      for (const a of l.algorithms) a.calibrate(now, CALIBRATION_MS)
     }
   }
 
@@ -352,6 +372,7 @@ class CsiEngine {
 
     const norm = l.motion.push(frame, now)
     l.presence.push(frame, now)
+    for (const a of l.algorithms) a.push(frame, now)
     this.collectLearned(l)
     if (l === this.links[0]) this.pendingFrames.push(Array.from(norm, round3))
     // Wykresy próbkujemy przy ramkach pierwszego aktywnego łącza, żeby historia miała stałe 50 próbek/s.
@@ -380,8 +401,19 @@ class CsiEngine {
     return this.links.filter((l) => l.calibrated && l.active(now))
   }
 
+  /**
+   * Detektor ruchu głównego kafla dla łącza: ESPectre (dostrojony do nas), gdy działa i jest skalibrowany,
+   * inaczej nasz (np. brak lokalnej kopii ESPectre albo kalibracja jeszcze trwa).
+   */
+  private mainMotion(l: LinkState): { score: number | null; alarm: boolean; name: string } {
+    const esp = l.algorithms.find((a) => a.info.id === "espectre-mvs")
+    if (esp?.calibrated && !esp.calibrating)
+      return { score: esp.score, alarm: esp.active, name: esp.info.name }
+    return { score: l.motion.score, alarm: l.motion.alarm, name: "nasz" }
+  }
+
   private motionScore(now: number) {
-    const s = this.live(now).map((l) => l.motion.score ?? 0)
+    const s = this.live(now).map((l) => this.mainMotion(l).score ?? 0)
     return s.length ? Math.max(...s) : null
   }
 
@@ -391,7 +423,7 @@ class CsiEngine {
   }
 
   private alarm(now: number) {
-    return this.live(now).some((l) => l.motion.alarm)
+    return this.live(now).some((l) => this.mainMotion(l).alarm)
   }
 
   private present(now: number) {
@@ -482,6 +514,46 @@ class CsiEngine {
     return null
   }
 
+  /**
+   * Wyniki każdego algorytmu na każdym łączu i łącznie (łącza z ramkami, na których algorytm jest skalibrowany),
+   * a dla rodzaju z co najmniej dwoma algorytmami także głosowanie: „którykolwiek” i „co najmniej 2”.
+   */
+  private algorithmTicks(now: number): AlgorithmTick[] {
+    const ticks = this.singleAlgorithmTicks(now)
+    const out: AlgorithmTick[] = []
+    for (const kind of ["motion", "presence"] as const) {
+      const group = ticks.filter((t) => t.info.kind === kind)
+      out.push(...group)
+      if (group.length < 2) continue
+      // większość: ponad połowa algorytmów danego rodzaju
+      const majority = Math.floor(group.length / 2) + 1
+      for (const k of [...new Set([1, 2, majority])].sort((a, b) => a - b))
+        out.push(vote(group, k, kind, k === majority))
+    }
+    return out
+  }
+
+  private singleAlgorithmTicks(now: number): AlgorithmTick[] {
+    const first = this.links[0]
+    return first.algorithms.map((a, i) => {
+      const per = this.links.map((l) => l.algorithms[i])
+      const live = per.filter(
+        (x, j) => x.calibrated && this.links[j].active(now)
+      )
+      const scores = live.map((x) => x.score ?? 0)
+      return {
+        info: a.info,
+        score: scores.length ? round3(Math.max(...scores)) : null,
+        active: live.some((x) => x.active),
+        links: per.map((x) => ({
+          score: roundOrNull(x.score),
+          active: x.active,
+          calibrated: x.calibrated,
+        })),
+      }
+    })
+  }
+
   private flush() {
     const now = Date.now()
     if (this.calibrationStartsAt !== null && now >= this.calibrationStartsAt)
@@ -567,7 +639,11 @@ class CsiEngine {
         rate: l.ownTimes.length,
         retryRate: l.retryTimes.length,
         rssi: l.last?.rssi ?? null,
-        motion: { score: roundOrNull(l.motion.score), alarm: l.motion.alarm },
+        motion: {
+          score: roundOrNull(this.mainMotion(l).score),
+          alarm: this.mainMotion(l).alarm,
+          algorithm: this.mainMotion(l).name,
+        },
         presence: {
           score: roundOrNull(l.presence.score),
           present: l.presence.present,
@@ -580,6 +656,7 @@ class CsiEngine {
           },
         },
       })),
+      algorithms: this.algorithmTicks(now),
       motion: {
         score: roundOrNull(this.motionScore(now)),
         alarm: this.alarm(now),
@@ -610,6 +687,44 @@ class CsiEngine {
     this.pendingScores = []
     this.pendingPresence = []
     for (const fn of this.listeners) fn(tick)
+  }
+}
+
+/** Głosowanie: wynik = k-ty największy wynik w grupie (wyniki są względem progów), stan = co najmniej k algorytmów. */
+function vote(
+  group: AlgorithmTick[],
+  k: number,
+  kind: AlgorithmInfo["kind"],
+  majority = false
+): AlgorithmTick {
+  const kth = (scores: (number | null)[]) => {
+    const s = scores.filter((x): x is number => x !== null).sort((a, b) => b - a)
+    return s.length >= k ? round3(s[k - 1]) : null
+  }
+  const what = kind === "motion" ? "ruchu" : "obecności"
+  return {
+    info: {
+      id: majority ? `vote-${kind}-majority` : `vote-${kind}-${k}`,
+      name: majority
+        ? `Głos większości: ${k} z ${group.length}`
+        : k === 1
+          ? "Głosowanie: którykolwiek"
+          : `Głosowanie: co najmniej ${k}`,
+      kind,
+      source: "własny (lib/csi/engine.ts)",
+      license: "MIT",
+      summary:
+        k === 1
+          ? `Alarm, gdy dowolny z algorytmów ${what} przekroczy swój próg`
+          : `Alarm, gdy co najmniej ${k} algorytmy ${what} jednocześnie przekroczą swoje progi`,
+    },
+    score: kth(group.map((g) => g.score)),
+    active: group.filter((g) => g.active).length >= k,
+    links: group[0].links.map((_, j) => ({
+      score: kth(group.map((g) => (g.links[j].calibrated ? g.links[j].score : null))),
+      active: group.filter((g) => g.links[j].active).length >= k,
+      calibrated: group.some((g) => g.links[j].calibrated),
+    })),
   }
 }
 
