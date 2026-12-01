@@ -7,6 +7,11 @@ export async function GET(request: Request) {
 
   const stream = new ReadableStream({
     start(controller) {
+      // Klient mógł się rozłączyć, zanim strumień wystartował: bez tej kontroli subskrypcja wisiałaby na zawsze.
+      if (request.signal.aborted) {
+        controller.close()
+        return
+      }
       unsubscribe = csiEngine.subscribe((tick) => {
         try {
           controller.enqueue(

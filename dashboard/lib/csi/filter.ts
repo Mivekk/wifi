@@ -6,16 +6,27 @@ import { frameType, type CsiFrame } from "./parse"
 //   i profilem, więc ich mieszanie wygląda jak ruch.
 
 const LOCK_FRAMES = 20
+/** Kandydat musi nadać LOCK_FRAMES ramek w tym czasie: nasz nadajnik daje 50 pkt/s, przypadkowe urządzenia pojedyncze ramki. */
+const LOCK_WINDOW_MS = 2000
 /** Gdy przez tyle czasu nie ma ramek zablokowanego typu, a nadajnik nadaje, wybieramy typ od nowa. */
 const RELOCK_MS = 5000
 
-export type Verdict = "accepted" | "foreign" | "other-type" | "locking"
+export type Verdict =
+  "accepted" | "foreign" | "other-type" | "locking" | "retry"
+
+/**
+ * Ramka od naszego nadajnika szybciej niż to po poprzedniej to jego ponowienie (nie dostał potwierdzenia):
+ * po firmware ze stałą prędkością ~9% ramek przychodzi ~0,85 ms po oryginale (2026-12-01). CSI jest poprawne,
+ * ale pomijamy je, żeby próbkowanie zostało równą siatką co 20 ms.
+ */
+const RETRY_GAP_US = 5000
 
 export class FrameFilter {
   txMac: string | null
   frameType: string | null = null
-  private counts = new Map<string, number>()
+  private seen = new Map<string, number[]>()
   private lastAccepted = 0
+  private lastAcceptedEsp: number | null = null
 
   constructor(
     txMac?: string,
@@ -29,23 +40,32 @@ export class FrameFilter {
     const type = frameType(frame)
 
     if (this.txMac && (this.acceptAllTypes || type === this.frameType)) {
+      const gap =
+        this.lastAcceptedEsp === null
+          ? Infinity
+          : frame.localTimestamp - this.lastAcceptedEsp
+      if (gap >= 0 && gap < RETRY_GAP_US) return "retry"
       this.lastAccepted = now
+      this.lastAcceptedEsp = frame.localTimestamp
       return "accepted"
     }
     if (this.txMac && this.frameType && now - this.lastAccepted < RELOCK_MS) {
       return "other-type"
     }
 
-    // Blokada: pierwszy nadawca (i typ ramki), od którego przyjdzie LOCK_FRAMES ramek.
+    // Blokada: pierwszy nadawca (i typ ramki), od którego przyjdzie LOCK_FRAMES ramek w LOCK_WINDOW_MS.
     if (this.txMac && this.frameType) this.frameType = null
     const key = `${frame.mac}|${type}`
-    const count = (this.counts.get(key) ?? 0) + 1
-    this.counts.set(key, count)
-    if (count >= LOCK_FRAMES) {
+    const times = (this.seen.get(key) ?? []).filter(
+      (t) => now - t < LOCK_WINDOW_MS
+    )
+    times.push(now)
+    this.seen.set(key, times)
+    if (times.length >= LOCK_FRAMES) {
       this.txMac = frame.mac
       this.frameType = type
       this.lastAccepted = now
-      this.counts.clear()
+      this.seen.clear()
     }
     return "locking"
   }

@@ -3,7 +3,7 @@
 import * as React from "react"
 import {
   ActivityIcon,
-  RadioTowerIcon,
+  PersonStandingIcon,
   ShieldAlertIcon,
   ShieldCheckIcon,
   WifiIcon,
@@ -11,7 +11,6 @@ import {
 } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 import {
   Card,
   CardContent,
@@ -19,21 +18,35 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import { MotionChart, Spectrum, Waterfall } from "@/components/dashboard/charts"
-import { TestCard } from "@/components/dashboard/test-card"
+import { ScoreChart, Spectrum, Waterfall } from "@/components/dashboard/charts"
+import {
+  CalibrateButton,
+  CalibrationBanner,
+} from "@/components/dashboard/calibration"
+import { ZoneMap } from "@/components/dashboard/zone-map"
 import { useCsiStream } from "@/hooks/use-csi-stream"
 import { cn } from "@/lib/utils"
+import { describePosition, MIN_CONFIDENCE } from "@/lib/csi/zone"
 
 export function Dashboard() {
   const { tick, online, history } = useCsiStream()
   const status = tick?.status
   const stats = tick?.stats
   const motion = tick?.motion
+  const presence = tick?.presence
   const connected = online && !!status?.connected
   const calibrated = !!status?.calibrated
   const alarm = !!motion?.alarm
-  // Brak ramek od nadajnika to nie „spokój”: czujnik nic nie widzi (odłączony albo zagłuszony).
-  const noData = connected && !!status?.txMac && stats?.rate === 0
+  const present = !!presence?.present
+  // Brak ramek, utracony odbiornik albo zerwany strumień to nie „spokój”: czujnik nic nie widzi.
+  const links = tick?.links ?? []
+  const noData = !connected || stats?.rate === 0
+  const state = (active: string, idle: string) =>
+    noData
+      ? "brak danych"
+      : !calibrated || status?.calibration
+        ? "kalibracja"
+        : active || idle
 
   return (
     <main className="mx-auto flex min-h-svh max-w-6xl flex-col gap-4 p-4 md:p-8">
@@ -41,12 +54,14 @@ export function Dashboard() {
         <div>
           <h1 className="text-lg font-medium tracking-tight">CSI Sensing</h1>
           <p className="font-mono text-xs text-muted-foreground">
-            {status?.port ?? "—"} · kanał {stats?.channel ?? "—"} · nadajnik{" "}
-            {status?.txMac ?? "szukam…"}
+            {status?.port ?? "—"} · kanał {stats?.channel ?? "—"} ·{" "}
+            {links.length
+              ? links
+                  .map((l) => `${l.name} ${l.active ? `${l.rate}/s` : "brak"}`)
+                  .join(" · ")
+              : "szukam nadajników…"}
             {stats && Object.keys(stats.types).length > 0
-              ? ` · ${Object.entries(stats.types)
-                  .map(([type, n]) => `${type} ${n}/s`)
-                  .join(" · ")}`
+              ? ` · ${Object.keys(stats.types).join(", ")}`
               : ""}
           </p>
         </div>
@@ -60,28 +75,21 @@ export function Dashboard() {
             />
             {connected ? "połączono" : (status?.error ?? "brak połączenia")}
           </Badge>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!connected || status?.calibrating || tick?.test.running}
-            onClick={() => fetch("/api/calibrate", { method: "POST" })}
-          >
-            {status?.calibrating
-              ? "Kalibruję… nie ruszaj się"
-              : "Kalibruj pustą strefę"}
-          </Button>
+          <CalibrateButton status={status} connected={connected && !noData} />
         </div>
       </header>
 
-      <section className="grid gap-4 md:grid-cols-4">
+      <CalibrationBanner status={status} connected={connected} />
+
+      <section className="grid gap-4 sm:grid-cols-2 md:grid-cols-4">
         <Card
           className={cn(
-            "transition-colors md:col-span-1",
-            alarm && "bg-rose-500/10 ring-rose-500/40"
+            "transition-colors",
+            alarm && !noData && "bg-rose-500/10 ring-rose-500/40"
           )}
         >
           <CardHeader>
-            <CardDescription>Strefa</CardDescription>
+            <CardDescription>Ruch</CardDescription>
             <CardTitle className="flex items-center gap-2 text-xl">
               {noData ? (
                 <WifiOffIcon className="size-5 text-amber-400" />
@@ -90,60 +98,131 @@ export function Dashboard() {
               ) : (
                 <ShieldCheckIcon className="size-5 text-emerald-400" />
               )}
-              {noData
-                ? "brak danych"
-                : !calibrated
-                  ? "kalibracja"
-                  : alarm
-                    ? "ruch wykryty"
-                    : "spokój"}
+              {state(alarm ? "ruch wykryty" : "", "spokój")}
             </CardTitle>
           </CardHeader>
           <CardContent className="font-mono text-xs text-muted-foreground">
             wynik {motion?.score?.toFixed(2) ?? "—"} / próg 1.00
+            {links.map((l) => (
+              <div
+                key={l.mac}
+                className={cn(l.motion.alarm && "text-rose-300")}
+              >
+                {l.name}: {fmt(l.motion.score)}
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+        <Card
+          className={cn(
+            "transition-colors",
+            present && !noData && "bg-amber-500/10 ring-amber-500/40"
+          )}
+        >
+          <CardHeader>
+            <CardDescription>Obecność (statyka)</CardDescription>
+            <CardTitle className="flex items-center gap-2 text-xl">
+              {noData ? (
+                <WifiOffIcon className="size-5 text-amber-400" />
+              ) : (
+                <PersonStandingIcon
+                  className={cn(
+                    "size-5",
+                    present ? "text-amber-400" : "text-muted-foreground"
+                  )}
+                />
+              )}
+              {state(present ? "obiekt w strefie" : "", "pusto")}
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="font-mono text-xs text-muted-foreground">
+            wynik {presence?.score?.toFixed(2) ?? "—"} / próg 1.00
             <br />
-            kształt {motion?.channels.amp?.toFixed(2) ?? "—"} · moc{" "}
-            {motion?.channels.rssi?.toFixed(2) ?? "—"}
+            {present &&
+            presence?.estimate &&
+            presence.estimate.confidence >= MIN_CONFIDENCE ? (
+              <>
+                {describePosition(presence.estimate)}
+                <br />
+              </>
+            ) : null}
+            {links.map((l) => (
+              <div
+                key={l.mac}
+                className={cn(l.presence.present && "text-amber-300")}
+              >
+                {l.name}: kształt {fmt(l.presence.channels.shape)} · moc{" "}
+                {fmt(l.presence.channels.rssi)}
+                {l.presence.channels.rate != null
+                  ? ` · MCS ${fmt(l.presence.channels.rate)}`
+                  : ""}
+              </div>
+            ))}
           </CardContent>
         </Card>
         <Stat
           icon={<WifiIcon />}
-          label="Pakiety od nadajnika"
+          label="Nadajniki"
           value={stats ? `${stats.rate}` : "—"}
-          unit="pkt/s"
-        />
-        <Stat
-          icon={<RadioTowerIcon />}
-          label="RSSI / szum"
-          value={stats?.rssi != null ? `${stats.rssi}` : "—"}
-          unit={stats?.noiseFloor != null ? `/ ${stats.noiseFloor} dBm` : "dBm"}
+          unit={`pkt/s · RSSI ${links.map((l) => l.rssi ?? "—").join(" / ")} dBm`}
         />
         <Stat
           icon={<ActivityIcon />}
           label="Odrzucone ramki"
           value={stats ? `${stats.foreignRate}` : "—"}
-          unit={`obce/s · razem ${stats?.foreignTotal ?? 0}`}
+          unit={`obce/s · uszkodzone ${stats?.rejectedRate ?? 0}/s · ponowienia ${stats?.retryRate ?? 0}/s`}
         />
       </section>
 
-      <TestCard test={tick?.test} disabled={!connected || !calibrated} />
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-sm font-medium">Wskaźnik ruchu</CardTitle>
-          <CardDescription>
-            Większy z dwóch kanałów: zmiany kształtu kanału (PCA) i mocy (RSSI)
-            w oknie 2 s, odniesiony do progu z kalibracji · ostatnie 30 s
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="h-44">
-          <MotionChart
-            history={history}
-            version={tick}
-            calibrated={calibrated}
-          />
-        </CardContent>
-      </Card>
+      <section className="grid gap-4 md:grid-cols-3">
+        <div className="flex flex-col gap-4 md:col-span-2">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-sm font-medium">
+                Wskaźnik ruchu
+              </CardTitle>
+              <CardDescription>
+                Zmiany kształtu kanału (PCA) i mocy (RSSI) w oknie 2 s,
+                odniesione do progu z kalibracji · ostatnie 30 s
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="h-36">
+              <ScoreChart
+                history={history}
+                series="scores"
+                version={tick}
+                calibrated={calibrated}
+              />
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-sm font-medium">
+                Obecność (statyka)
+              </CardTitle>
+              <CardDescription>
+                Największy z kanałów: zmiana kształtu kanału i RSSI względem
+                pustej strefy (3 s); przy firmware ze zmienną prędkością także
+                wzrost MCS nadajnika · ostatnie 30 s
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="h-36">
+              <ScoreChart
+                history={history}
+                series="presence"
+                version={tick}
+                calibrated={calibrated}
+              />
+            </CardContent>
+          </Card>
+        </div>
+        <ZoneMap
+          presence={presence}
+          links={links}
+          calibrated={calibrated}
+          busy={!!status?.calibrating || noData}
+        />
+      </section>
 
       <section className="grid gap-4 md:grid-cols-3">
         <Card className="md:col-span-2">
@@ -177,6 +256,10 @@ export function Dashboard() {
       </section>
     </main>
   )
+}
+
+function fmt(x: number | null | undefined) {
+  return x == null ? "—" : x.toFixed(2)
 }
 
 function Stat({

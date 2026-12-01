@@ -10,6 +10,8 @@ export type CsiFrame = {
   sigMode: number
   /** 0 = 20 MHz, 1 = 40 MHz */
   bandwidth: number
+  /** indeks MCS ramki HT (dla legacy bez znaczenia); rośnie, gdy kontrola prędkości nadajnika widzi lepsze łącze */
+  mcs: number
   noiseFloor: number
   channel: number
   /** znacznik czasu z ESP32 w mikrosekundach */
@@ -27,39 +29,84 @@ const USEFUL_SUBCARRIERS = [
   ...Array.from({ length: 26 }, (_, i) => 6 + i), // -26..-1
   ...Array.from({ length: 26 }, (_, i) => 33 + i), // +1..+26
 ]
+// AP w HT20 (firmware z firmware/esp32-csi-tool, secondary_channel = 0): bufor LLTF w kolejności z dokumentacji
+// 0..31, -32..-1 (DC na indeksie 0, pasmo ochronne 27..37). Pierwsze słowo bufora (indeksy 0–1) to zawsze śmieci
+// (first_word_invalid), więc podnośna +1 (indeks 1) jest odtwarzana jako średnia sąsiadów -1 i +2.
+const USEFUL_SUBCARRIERS_HT20 = [
+  ...Array.from({ length: 26 }, (_, i) => 38 + i), // -26..-1
+  ...Array.from({ length: 26 }, (_, i) => 1 + i), // +1..+26 (+1 nieważna)
+]
+const PLUS_ONE = 26 // pozycja podnośnej +1 w tablicy amplitud
 
 export const SUBCARRIER_COUNT = USEFUL_SUBCARRIERS.length
 
+const MAC = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/
+/** Pola metadanych przed „[”: 25 kolumn nagłówka i pusty element po końcowym przecinku. */
+const META_FIELDS = 26
+const CSI_VALUES = 128
+
+/**
+ * Ścisła walidacja, bo port czasem skleja linie (np. „...,-97,0,13,CSI_DATA,AP,...”): taka linia miała
+ * przesunięte pola i dawała fałszywy „restart odbiornika” (NaN jako czas) albo amplitudy z dwóch ramek (2026-12-01).
+ */
 export function parseCsiLine(line: string): CsiFrame | null {
-  if (!line.startsWith("CSI_DATA")) return null
+  if (!line.startsWith("CSI_DATA") || line.indexOf("CSI_DATA", 1) !== -1)
+    return null
   const open = line.indexOf("[")
-  const close = line.lastIndexOf("]")
-  if (open < 0 || close < open) return null
+  const close = line.indexOf("]")
+  if (open < 0 || close < open || close !== line.length - 1) return null
 
   const meta = line.slice(0, open).split(",")
-  if (meta.length < 25) return null
+  if (
+    meta.length !== META_FIELDS ||
+    meta[META_FIELDS - 1] !== "" ||
+    !MAC.test(meta[2])
+  )
+    return null
+  const fields = [3, 5, 6, 7, 14, 16, 18].map((i) => meta[i])
+  // Puste pole dałoby Number("") = 0 (np. RSSI 0 dBm), więc odrzucamy je przed konwersją.
+  if (fields.some((f) => f.trim() === "")) return null
+  const numbers = fields.map(Number)
+  if (numbers.some((n) => !Number.isFinite(n))) return null
+  if (numbers[0] > 0 || numbers[0] < -110) return null
+  const secondaryChannel = Number(meta[17])
+  if (![0, 1, 2].includes(secondaryChannel)) return null
 
   const raw = line
     .slice(open + 1, close)
     .trim()
     .split(/\s+/)
     .map(Number)
-  if (raw.length < 128 || raw.some(Number.isNaN)) return null
+  if (
+    raw.length !== CSI_VALUES ||
+    raw.some((v) => !Number.isInteger(v) || v < -128 || v > 127)
+  )
+    return null
 
   // Każda podnośna to para (część urojona, część rzeczywista).
   const amplitude = new Float32Array(SUBCARRIER_COUNT)
-  USEFUL_SUBCARRIERS.forEach((sc, i) => {
+  const ht20 = secondaryChannel === 0
+  for (const [i, sc] of (ht20
+    ? USEFUL_SUBCARRIERS_HT20
+    : USEFUL_SUBCARRIERS
+  ).entries()) {
     amplitude[i] = Math.hypot(raw[2 * sc], raw[2 * sc + 1])
-  })
+  }
+  if (ht20)
+    amplitude[PLUS_ONE] =
+      (amplitude[PLUS_ONE - 1] + amplitude[PLUS_ONE + 1]) / 2
 
+  const [rssi, sigMode, mcs, bandwidth, noiseFloor, channel, localTimestamp] =
+    numbers
   return {
     mac: meta[2],
-    rssi: Number(meta[3]),
-    sigMode: Number(meta[5]),
-    bandwidth: Number(meta[7]),
-    noiseFloor: Number(meta[14]),
-    channel: Number(meta[16]),
-    localTimestamp: Number(meta[18]),
+    rssi,
+    sigMode,
+    mcs,
+    bandwidth,
+    noiseFloor,
+    channel,
+    localTimestamp,
     amplitude,
   }
 }

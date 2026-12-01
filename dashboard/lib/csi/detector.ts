@@ -1,3 +1,4 @@
+import { dot, median, normalize, std } from "./math"
 import { frameType, SUBCARRIER_COUNT, type CsiFrame } from "./parse"
 
 // Detektor ruchu. Czysta logika bez I/O: ten sam kod działa na żywo (engine.ts)
@@ -45,7 +46,9 @@ export const DEFAULT_OPTIONS: DetectorOptions = {
   thresholdMad: 8,
   thresholdFloor: 1.5,
   enterBlocks: 2,
-  exitBlocks: 10,
+  // 4 s (40 bloków po 5 ramek) poniżej 0,8 progu, zanim alarm zgaśnie: chodzenie ma przerwy, a przy 1 s
+  // alarm migał. Część wariantu z badania z progiem RSSI 2,8 dB.
+  exitBlocks: 40,
 }
 
 /** Pierwsza wersja detektora (std w oknie 1 s, bez filtra), zostawiona do porównań. */
@@ -64,7 +67,12 @@ export const V1_OPTIONS: DetectorOptions = {
 }
 
 /** Minimalne progi chronią przed dzieleniem przez ~0 (np. RSSI potrafi stać w miejscu co do 1 dB). */
-const MIN_THRESHOLD = { amp: 1e-4, rssi: 0.3 }
+/**
+ * Minimalne progi. RSSI: odchylenie RSSI w oknie 2 s w hali przy pustej strefie dochodziło do 2,3 dB, a przy chodzeniu
+ * do 3,3 dB; z progiem 0,3 dB kanał RSSI dawał prawie wszystkie fałszywe alarmy. Próg 2,8 dB: w rundzie 2 nagrania
+ * z etykietami 0% alarmu w pustej strefie (było 55%) i 83% wykrytych dojść (było 67%) (badanie 2026-12-01).
+ */
+const MIN_THRESHOLD = { amp: 1e-4, rssi: 2.8 }
 const ALARM_EXIT_RATIO = 0.8
 /** Średnia typu ramki to średnia z ostatnich ~TYPE_MEAN_FRAMES ramek (wolne dryfy, nie ruch). */
 const TYPE_MEAN_FRAMES = 500
@@ -86,6 +94,11 @@ export class MotionDetector {
     rssi: { value: 0, threshold: null, calibration: [] },
   }
   alarm = false
+  /**
+   * Skok cechy ruchu w ostatniej kalibracji: maksimum / mediana. Wysoki = ktoś przeszedł przez strefę w trakcie.
+   * Porównanie kalibracji z samą sobą, więc nie zależy od poziomu ruchu w tle (hala, długie łącze).
+   */
+  calibrationBurst: number | null = null
   /** średni profil amplitudy z kalibracji (pusta strefa) */
   baseline: Float32Array | null = null
 
@@ -104,6 +117,7 @@ export class MotionDetector {
   private lastFrameAt: number | null = null
   private calibration: {
     until: number
+    durationMs: number
     profile: Float64Array
     frames: number
   } | null = null
@@ -139,6 +153,7 @@ export class MotionDetector {
     this.resetHistory()
     this.calibration = {
       until: now + durationMs,
+      durationMs,
       profile: new Float64Array(SUBCARRIER_COUNT),
       frames: 0,
     }
@@ -149,8 +164,11 @@ export class MotionDetector {
 
   /** Przetwarza ramkę i zwraca jej znormalizowaną amplitudę (do wizualizacji). */
   push(frame: CsiFrame, now: number): Float32Array {
-    if (this.lastFrameAt !== null && now - this.lastFrameAt > HISTORY_GAP_MS)
+    if (this.lastFrameAt !== null && now - this.lastFrameAt > HISTORY_GAP_MS) {
       this.resetHistory()
+      // Kalibracja przerwana przerwą w danych zaczyna się od nowa (inaczej skończyłaby się na ~2 s danych).
+      if (this.calibration) this.calibrate(now, this.calibration.durationMs)
+    }
     this.lastFrameAt = now
     const norm = normalize(frame.amplitude)
     const [shape, rssi] = this.options.perTypeMean
@@ -170,6 +188,12 @@ export class MotionDetector {
   }
 
   private resetHistory() {
+    // Po przerwie w danych stary wynik i alarm nie opisują już kanału.
+    this.channels.amp.value = 0
+    this.channels.rssi.value = 0
+    this.above = 0
+    this.below = 0
+    this.alarm = false
     this.typeMeans.clear()
     this.blocks = []
     this.rssiBlocks = []
@@ -246,6 +270,8 @@ export class MotionDetector {
     }
     if (now < cal.until || this.channels.amp.calibration.length < 5) return
 
+    const values = this.channels.amp.calibration
+    this.calibrationBurst = Math.max(...values) / (median(values) || 1)
     const { thresholdMad, thresholdFloor } = this.options
     for (const name of this.activeChannels()) {
       const values = this.channels[name].calibration
@@ -272,17 +298,11 @@ export class MotionDetector {
       if (++this.above >= this.options.enterBlocks) this.alarm = true
     } else {
       this.above = 0
-      if (score < ALARM_EXIT_RATIO && ++this.below >= this.options.exitBlocks)
-        this.alarm = false
+      // licznik kolejnych bloków poniżej 0,8 progu (wynik 0,8–1 go zeruje)
+      this.below = score < ALARM_EXIT_RATIO ? this.below + 1 : 0
+      if (this.below >= this.options.exitBlocks) this.alarm = false
     }
   }
-}
-
-function normalize(amplitude: Float32Array) {
-  let sum = 0
-  for (const a of amplitude) sum += a
-  const mean = sum / amplitude.length || 1
-  return amplitude.map((a) => a / mean)
 }
 
 function meanStd(rows: Float32Array[]) {
@@ -296,8 +316,8 @@ function meanStd(rows: Float32Array[]) {
  * (iteracja potęgowa z deflacją). `warm` przechowuje wektory własne między wywołaniami,
  * więc kilka iteracji wystarcza, bo okno przesuwa się o jeden blok.
  */
-function principalEnergy(
-  rows: Float32Array[],
+export function principalEnergy(
+  rows: ArrayLike<number>[],
   components: number,
   warm: Float64Array[]
 ) {
@@ -343,21 +363,4 @@ function orthogonalize(v: Float64Array, basis: Float64Array[], count: number) {
   }
   const norm = Math.sqrt(dot(v, v))
   if (norm > 0) for (let k = 0; k < v.length; k++) v[k] /= norm
-}
-
-function dot(a: ArrayLike<number>, b: ArrayLike<number>) {
-  let s = 0
-  for (let i = 0; i < a.length; i++) s += a[i] * b[i]
-  return s
-}
-
-function std(xs: number[]) {
-  const mean = xs.reduce((s, x) => s + x, 0) / xs.length
-  return Math.sqrt(xs.reduce((s, x) => s + (x - mean) ** 2, 0) / xs.length)
-}
-
-export function median(xs: number[]) {
-  const s = [...xs].sort((a, b) => a - b)
-  const m = s.length >> 1
-  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2
 }

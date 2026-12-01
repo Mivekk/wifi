@@ -7,12 +7,24 @@ import { FRAME_HISTORY, SCORE_HISTORY } from "@/hooks/use-csi-stream"
 
 const COLORS = {
   grid: "rgba(255,255,255,0.06)",
-  axis: "rgba(255,255,255,0.35)",
   line: "#38bdf8",
-  lineFill: "rgba(56,189,248,0.12)",
-  alarm: "#f43f5e",
-  alarmFill: "rgba(244,63,94,0.15)",
   baseline: "rgba(255,255,255,0.35)",
+}
+
+/** Kolory serii: linia w normie i po przekroczeniu progu (ruch = czerwony alarm, obecność = bursztyn). */
+const SERIES = {
+  scores: {
+    line: "#38bdf8",
+    fill: "rgba(56,189,248,0.12)",
+    hot: "#f43f5e",
+    hotFill: "rgba(244,63,94,0.15)",
+  },
+  presence: {
+    line: "#a78bfa",
+    fill: "rgba(167,139,250,0.12)",
+    hot: "#f59e0b",
+    hotFill: "rgba(245,158,11,0.15)",
+  },
 }
 
 type Draw = (
@@ -60,18 +72,21 @@ function AutoCanvas({
   return <canvas ref={ref} className={className ?? "h-full w-full"} />
 }
 
-/** Wynik ruchu w czasie; linia przerywana = próg alarmu (1,0 po kalibracji). */
-export function MotionChart({
+/** Wynik (ruchu albo obecności) w czasie; linia przerywana = próg (1,0 po kalibracji). */
+export function ScoreChart({
   history,
+  series,
   version,
   calibrated,
 }: {
   history: React.RefObject<CsiHistory>
+  series: keyof typeof SERIES
   version: unknown
   calibrated: boolean
 }) {
+  const colors = SERIES[series]
   const draw: Draw = (ctx, w, h) => {
-    const scores = history.current.scores
+    const scores = history.current[series]
     const max =
       Math.max(calibrated ? 2 : 0.05, ...scores.slice(-SCORE_HISTORY)) * 1.1
     const y = (v: number) => h - (v / max) * h
@@ -89,7 +104,7 @@ export function MotionChart({
 
     if (calibrated) {
       ctx.setLineDash([4, 4])
-      ctx.strokeStyle = COLORS.alarm
+      ctx.strokeStyle = colors.hot
       ctx.globalAlpha = 0.6
       ctx.beginPath()
       ctx.moveTo(0, y(1))
@@ -110,9 +125,9 @@ export function MotionChart({
     fill.closePath()
 
     const hot = calibrated && scores[scores.length - 1] > 1
-    ctx.fillStyle = hot ? COLORS.alarmFill : COLORS.lineFill
+    ctx.fillStyle = hot ? colors.hotFill : colors.fill
     ctx.fill(fill)
-    ctx.strokeStyle = hot ? COLORS.alarm : COLORS.line
+    ctx.strokeStyle = hot ? colors.hot : colors.line
     ctx.lineWidth = 1.5
     ctx.stroke(path)
   }
