@@ -1,0 +1,3 @@
+# Nadajnik: tylko wysyła pakiety; niski packet rate (fair play, pasmo współdzielone)
+CONFIG_SHOULD_COLLECT_CSI=n
+CONFIG_PACKET_RATE=50
