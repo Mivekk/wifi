@@ -3,13 +3,14 @@
 # Użycie: ./build_flash.sh ap|sta [PORT]
 #   ap  - odbiornik (active_ap), zbiera CSI i wysyła po USB
 #   sta - nadajnik (active_sta), wysyła pakiety do odbiornika
-# Wymaga ESP-IDF v4.3 w ~/esp-idf-v4.3 i ESP32-CSI-Tool w ~/ESP32-CSI-Tool.
+# Wymaga ESP-IDF v4.3 w ~/esp-idf-v4.3.
 set -euo pipefail
 
 ROLE=${1:?podaj rolę: ap albo sta}
 PORT=${2:-}
 HERE=$(cd "$(dirname "$0")" && pwd)
-CSI_TOOL=${CSI_TOOL:-$HOME/ESP32-CSI-Tool}
+# Firmware z ESP32-CSI-Tool (MIT) skopiowany do repo z naszymi zmianami: firmware/esp32-csi-tool/ (patrz README).
+CSI_TOOL=${CSI_TOOL:-$HERE/esp32-csi-tool}
 
 case "$ROLE" in
   ap)  PROJECT=active_ap ;;

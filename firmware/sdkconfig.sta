@@ -1,3 +1,7 @@
 # Nadajnik: tylko wysyła pakiety; niski packet rate (fair play, pasmo współdzielone)
 CONFIG_SHOULD_COLLECT_CSI=n
 CONFIG_PACKET_RATE=50
+
+# Jeden stały tryb PHY (esp_wifi_internal_set_fix_rate) wymaga wyłączonego TX A-MPDU,
+# inaczej ESP_ERR_NOT_SUPPORTED ("can't set fix rate when tx ampdu is enabled").
+CONFIG_ESP32_WIFI_AMPDU_TX_ENABLED=n
