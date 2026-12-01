@@ -4,13 +4,15 @@ import path from "node:path"
 import { ReadlineParser, SerialPort } from "serialport"
 
 import { MotionDetector } from "./detector"
-import { FrameFilter } from "./filter"
+import { FrameFilter, RETRY_GAP_US } from "./filter"
 import { frameType, parseCsiLine, type CsiFrame } from "./parse"
 import type { Localization } from "./localize"
 import { PresenceDetector } from "./presence"
+import { CALIBRATION_DELAY_MS, CALIBRATION_MS } from "./timing"
 
-// Silnik CSI: jeden na proces serwera. Czyta port odbiornika, filtruje ramki, przepuszcza je przez
-// detektor ruchu i detektor obecności, a co TICK_MS rozsyła paczkę danych do przeglądarek.
+// Silnik CSI: jeden na proces serwera. Czyta port odbiornika (albo strumień WebSocket z zewnętrznego serwera płytek),
+// filtruje ramki, przepuszcza je przez detektor ruchu i detektor obecności, a co TICK_MS rozsyła paczkę danych
+// do przeglądarek.
 // Czarna skrzynka: ostatnie JOURNAL_MS (10 min) surowych linii CSI i zdarzeń (kalibracja, punkty, zmiany stanu)
 // można zrzucić do data/dumps (POST /api/dump), żeby odtworzyć problem w `pnpm eval` lub analizie.
 // Uwaga: singleton przeżywa przeładowania w `next dev`, więc zmiany w lib/csi wymagają restartu serwera.
@@ -19,13 +21,31 @@ const PORT = process.env.CSI_PORT ?? "/dev/ttyUSB0"
 const BAUD = Number(process.env.CSI_BAUD ?? 921600)
 /** MAC nadajnika; jeśli brak, filtr zablokuje się na pierwszym nadawcy, od którego przyjdzie 20 ramek */
 const FIXED_TX_MAC = process.env.CSI_TX_MAC?.toUpperCase()
+/**
+ * Zamiast portu szeregowego: strumień linii `czas_ms,płytka,CSI_DATA,...` z zewnętrznego serwera płytek (WebSocket).
+ * Adres razem z tokenem trzymamy w dashboard/.env.local (poza gitem).
+ */
+const WS_URL = process.env.CSI_WS_URL
+/** płytka odbierająca ze strumienia (druga kolumna: port lub MAC); bez niej pierwsza, która przyśle CSI */
+const WS_RX = process.env.CSI_WS_RX?.toUpperCase()
+/** Po tylu ms bez ramek od wybranej płytki albo nadajnika (np. zmiana ról na serwerze) wybieramy je od nowa. */
+const RELOCK_MS = 5000
+/**
+ * Strumień bez żadnej wiadomości przez tyle ms łączymy od nowa: przez ngrok połączenie potrafi zawisnąć
+ * bez zamknięcia. Gdy żadna płytka nie odbiera, serwer nic nie wysyła, więc wtedy po prostu ponawiamy co 15 s.
+ */
+const WS_SILENCE_MS = 15_000
+/**
+ * Ramek na sekundę od nadajnika. Okna detektorów liczone w ramkach skalujemy, żeby trwały tyle co przy 50 pkt/s
+ * (bloki ~100 ms, okna 2–6 s), a do przeglądarki wysyłamy co RATE/50 ramkę, bo historia wykresów jest na 50 pkt/s.
+ */
+const RATE = Number(process.env.CSI_RATE ?? 50)
+const RATE_SCALE = RATE / 50
+const scaled = (frames: number) => Math.max(1, Math.round(frames * RATE_SCALE))
+const CHART_STEP = scaled(1)
 
 const TICK_MS = 100
 const RECONNECT_MS = 2000
-/** 15 s: kanał mikroruchu obecności potrzebuje kilku pełnych okien 6 s. */
-const CALIBRATION_MS = 15_000
-/** Czas na odejście ze strefy po kliknięciu „Kalibruj” (także od laptopa przy odbiorniku). */
-const CALIBRATION_DELAY_MS = 5000
 /**
  * Skok cechy ruchu w kalibracji (maksimum / mediana) ponad tyle = ktoś przeszedł przez strefę.
  * Spokojne okna w hali: 1,8–2,0; okna z częściowym ruchem do 7,3 (zrzuty 2026-12-01). Próg tylko dla wyraźnych przypadków.
@@ -120,10 +140,25 @@ class CsiEngine {
   private listeners = new Set<Listener>()
   private status = { connected: false, error: null as string | null }
 
+  private ws: WebSocket | null = null
+  /** płytka odbierająca wybrana ze strumienia WebSocket i czas jej ostatniej ramki CSI */
+  private wsRx: string | null = WS_RX ?? null
+  private wsRxAt = 0
+  /** ostatnia wiadomość ze strumienia (do wykrycia zawieszonego połączenia) */
+  private wsMessageAt = 0
+  private chartCounter = 0
+
   // Wszystkie typy ramek naszego nadajnika: detektory same rozdzielają profile typów.
-  private filter = new FrameFilter(FIXED_TX_MAC, true)
-  private motion = new MotionDetector({ calibrationMs: CALIBRATION_MS })
-  private presence = new PresenceDetector()
+  private filter = this.newFilter()
+  private motion = new MotionDetector({
+    calibrationMs: CALIBRATION_MS,
+    blockFrames: scaled(5),
+    typeMeanFrames: scaled(500),
+  })
+  private presence = new PresenceDetector({
+    blockFrames: scaled(5),
+    adaptFrames: scaled(1500),
+  })
   private last: CsiFrame | null = null
   private pendingFrames: number[][] = []
   private pendingScores: number[] = []
@@ -217,7 +252,17 @@ class CsiEngine {
     })
   }
 
+  /** Filtr ramek; odstęp ponowień mniejszy niż połowa okresu nadawania (przy 200 pkt/s ramki są co 5 ms). */
+  private newFilter() {
+    return new FrameFilter(
+      FIXED_TX_MAC,
+      true,
+      Math.min(RETRY_GAP_US, 300_000 / RATE)
+    )
+  }
+
   private connect() {
+    if (WS_URL) return this.connectWs(WS_URL)
     const port = new SerialPort({ path: PORT, baudRate: BAUD, autoOpen: false })
     this.port = port
     const parser = port.pipe(new ReadlineParser({ delimiter: "\n" }))
@@ -238,6 +283,54 @@ class CsiEngine {
     })
   }
 
+  private connectWs(url: string) {
+    const ws = new WebSocket(url)
+    this.ws = ws
+    ws.onopen = () => {
+      if (this.ws !== ws) return
+      this.wsMessageAt = Date.now()
+      this.status.connected = true
+      this.status.error = null
+    }
+    ws.onmessage = (e) => {
+      if (this.ws !== ws) return
+      this.wsMessageAt = Date.now()
+      for (const line of String(e.data).split("\n"))
+        this.onStreamLine(line.trim())
+    }
+    ws.onclose = (e) =>
+      this.ws === ws && this.retry(`WebSocket zamknięty (kod ${e.code})`)
+  }
+
+  /**
+   * Linia strumienia: `czas_ms,płytka,linia`. Dalej idzie CSI tylko jednej płytki odbierającej (CSI z kilku
+   * odbiorników naraz pomieszałoby kanały i zegary). Inne linie (zdarzenia serwera) trafiają do czarnej skrzynki.
+   */
+  private onStreamLine(line: string) {
+    const a = line.indexOf(",")
+    const b = line.indexOf(",", a + 1)
+    if (a < 0 || b < 0) return
+    const rx = line.slice(a + 1, b).toUpperCase()
+    const rest = line.slice(b + 1)
+    const now = Date.now()
+    if (!rest.startsWith("CSI_DATA")) {
+      this.journal.push({ t: now, text: `#LOG ${line}` })
+      return
+    }
+    if (this.wsRx !== rx) {
+      // pierwsza płytka z CSI albo zmiana ról: wybrana płytka (bez stałej CSI_WS_RX) długo milczy
+      if (this.wsRx && (WS_RX || now - this.wsRxAt < RELOCK_MS)) return
+      this.log("rx_selected", { rx })
+      if (this.wsRx && this.motion.calibrated)
+        this.stale = `Zmiana płytki odbierającej na ${rx}`
+      this.wsRx = rx
+      this.lastEsp = null
+      if (!FIXED_TX_MAC) this.filter = this.newFilter()
+    }
+    this.wsRxAt = now
+    this.onLine(rest)
+  }
+
   // Dock USB potrafi zgubić płytkę, więc po błędzie próbujemy ponownie zamiast się poddać.
   private retry(reason: string) {
     this.status.connected = false
@@ -246,6 +339,9 @@ class CsiEngine {
     const old = this.port
     this.port = null
     if (old?.isOpen) old.close(() => {})
+    const oldWs = this.ws
+    this.ws = null
+    oldWs?.close()
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null
       this.connect()
@@ -259,7 +355,7 @@ class CsiEngine {
     if (!frame) {
       // Linia CSI, która nie przeszła walidacji (uszkodzona/sklejona), albo komunikat odbiornika
       // (np. logi startowe po restarcie). Oba trafiają do czarnej skrzynki do analizy jakości łącza.
-      const csi = line.includes("CSI_DATA")
+      const csi = line.includes("CSI_DATA") || line.startsWith("CSIX")
       if (csi) {
         this.rejectedTimes.push(now)
         this.rejectedTotal++
@@ -269,6 +365,16 @@ class CsiEngine {
     }
     this.journal.push({ t: now, text: line })
 
+    // Nadajnik zablokowany przez filtr przestał nadawać, a nadaje inny (np. zmiana ról): blokujemy się od nowa.
+    if (
+      !FIXED_TX_MAC &&
+      this.filter.txMac &&
+      frame.mac !== this.filter.txMac &&
+      now - this.lastFrameAt > RELOCK_MS
+    ) {
+      this.log("tx_relock", { from: this.filter.txMac })
+      this.filter = this.newFilter()
+    }
     const verdict = this.filter.classify(frame, now)
     if (verdict === "retry") this.retryTimes.push(now)
     if (verdict === "foreign") {
@@ -284,11 +390,13 @@ class CsiEngine {
     this.last = frame
     const norm = this.motion.push(frame, now)
     this.presence.push(frame, now)
-    this.pendingFrames.push(Array.from(norm, round3))
-    this.pendingScores.push(
-      round3(this.motion.score ?? this.motion.channels.amp.value)
-    )
-    this.pendingPresence.push(round3(this.presence.score ?? 0))
+    if (this.chartCounter++ % CHART_STEP === 0) {
+      this.pendingFrames.push(Array.from(norm, round3))
+      this.pendingScores.push(
+        round3(this.motion.score ?? this.motion.channels.amp.value)
+      )
+      this.pendingPresence.push(round3(this.presence.score ?? 0))
+    }
     if (this.presence.present !== this.wasPresent) {
       this.wasPresent = this.presence.present
       this.log(this.wasPresent ? "presence_on" : "presence_off", {
@@ -351,6 +459,11 @@ class CsiEngine {
 
   private flush() {
     const now = Date.now()
+    if (
+      this.ws?.readyState === WebSocket.OPEN &&
+      now - this.wsMessageAt > WS_SILENCE_MS
+    )
+      this.retry(`strumień milczy ${WS_SILENCE_MS / 1000} s, łączę ponownie`)
     if (this.calibrationStartsAt !== null && now >= this.calibrationStartsAt)
       this.startCalibration(now)
     // Detektory kończą kalibrację dopiero przy ramce po jej czasie; bez ramek UI wisiałby na „Kalibruję… 0”.
@@ -372,8 +485,11 @@ class CsiEngine {
       this.log("data_gap")
       this.stale = "Przerwa w danych od nadajnika"
     }
-    while (this.journal.length && this.journal[0].t < now - JOURNAL_MS)
-      this.journal.shift()
+    // jedno cięcie na tick zamiast shift() na linię (przy 200 linii/s dziennik ma ~120 tys. wpisów)
+    let old = 0
+    while (old < this.journal.length && this.journal[old].t < now - JOURNAL_MS)
+      old++
+    if (old) this.journal.splice(0, old)
     const cutoff = now - 1000
     this.ownTimes = this.ownTimes.filter((t) => t > cutoff)
     this.ownTypes = this.ownTypes.filter((f) => f.t > cutoff)
@@ -396,7 +512,9 @@ class CsiEngine {
     const learning = p.learningStatus(now)
     const tick: Tick = {
       status: {
-        port: PORT,
+        port: WS_URL
+          ? `ws ${new URL(WS_URL).host}${this.wsRx ? ` · RX ${this.wsRx}` : ""}`
+          : PORT,
         ...this.status,
         txMac: this.filter.txMac,
         calibrating: this.calibrationStatus(now) !== null,

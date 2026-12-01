@@ -18,6 +18,11 @@ char *project_type;
 
 SemaphoreHandle_t mutex = xSemaphoreCreateMutex();
 
+// CSIX lines (compact, hex CSI) instead of CSI_DATA (decimal): needed above ~150 frames/s at 921600 baud.
+#ifndef CSI_COMPACT_HEX
+#define CSI_COMPACT_HEX 1
+#endif
+
 // Optional source-MAC filter: up to CSI_MAX_TX transmitter MACs (count 0 = print every frame).
 // Set by the app before csi_init(). Frames from other devices are only counted: under a flood
 // (jury ESP32 on our channel) they would otherwise saturate the UART (~196 lines/s max at 921600 baud)
@@ -42,9 +47,39 @@ void _wifi_csi_cb(void *ctx, wifi_csi_info_t *data) {
         printf("CSI_FOREIGN_DROPPED,%u\n", csi_foreign_dropped);
         csi_last_stats_us = now_us;
     }
-    std::stringstream ss;
-
     wifi_csi_info_t d = data[0];
+#if CONFIG_SHOULD_COLLECT_ONLY_LLTF
+    int data_len = 128;
+#else
+    int data_len = data->len;
+#endif
+
+#if CSI_COMPACT_HEX
+    // Compact line for high packet rates (our change, 2026-12-01): only the fields the dashboard uses and the raw
+    // CSI bytes as hex (2 chars per int8, two's complement). ~330 B instead of ~600 B per frame, so 200 frames/s
+    // plus retransmissions fit into the 921600 baud UART (~92 KB/s). Format:
+    // CSIX,mac,rssi,sig_mode,mcs,cwb,noise_floor,channel,secondary_channel,local_timestamp,len,hex
+    static const char hex_digits[] = "0123456789abcdef";
+    static char line[48 + 2 * 384];  // static: the Wi-Fi task stack is small, the mutex serializes access
+    int n = snprintf(line, sizeof(line), "CSIX,%02X:%02X:%02X:%02X:%02X:%02X,%d,%d,%d,%d,%d,%d,%d,%u,%d,",
+                     d.mac[0], d.mac[1], d.mac[2], d.mac[3], d.mac[4], d.mac[5],
+                     (int) d.rx_ctrl.rssi, (int) d.rx_ctrl.sig_mode, (int) d.rx_ctrl.mcs, (int) d.rx_ctrl.cwb,
+                     (int) d.rx_ctrl.noise_floor, (int) d.rx_ctrl.channel, (int) d.rx_ctrl.secondary_channel,
+                     (unsigned) d.rx_ctrl.timestamp, data_len);
+    for (int i = 0; i < data_len && n + 3 < (int) sizeof(line); i++) {
+        uint8_t b = (uint8_t) data->buf[i];
+        line[n++] = hex_digits[b >> 4];
+        line[n++] = hex_digits[b & 0x0F];
+    }
+    line[n++] = '\n';
+    line[n] = 0;
+    fputs(line, stdout);
+    fflush(stdout);
+    xSemaphoreGive(mutex);
+    return;
+#endif
+
+    std::stringstream ss;
     char mac[20] = {0};
     sprintf(mac, "%02X:%02X:%02X:%02X:%02X:%02X", d.mac[0], d.mac[1], d.mac[2], d.mac[3], d.mac[4], d.mac[5]);
 
@@ -74,12 +109,6 @@ void _wifi_csi_cb(void *ctx, wifi_csi_info_t *data) {
        << real_time_set << ","
        << get_steady_clock_timestamp() << ","
        << data->len << ",[";
-
-#if CONFIG_SHOULD_COLLECT_ONLY_LLTF
-    int data_len = 128;
-#else
-    int data_len = data->len;
-#endif
 
 int8_t *my_ptr;
 #if CSI_RAW

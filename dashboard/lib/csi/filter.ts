@@ -17,9 +17,10 @@ export type Verdict =
 /**
  * Ramka od naszego nadajnika szybciej niż to po poprzedniej to jego ponowienie (nie dostał potwierdzenia):
  * po firmware ze stałą prędkością ~9% ramek przychodzi ~0,85 ms po oryginale (2026-12-01). CSI jest poprawne,
- * ale pomijamy je, żeby próbkowanie zostało równą siatką co 20 ms.
+ * ale pomijamy je, żeby próbkowanie zostało równą siatką co 20 ms. Przy większej liczbie ramek na sekundę
+ * odstęp musi być mniejszy niż połowa okresu nadawania (przy 200 pkt/s ramki przychodzą co 5 ms).
  */
-const RETRY_GAP_US = 5000
+export const RETRY_GAP_US = 5000
 
 export class FrameFilter {
   txMac: string | null
@@ -30,7 +31,8 @@ export class FrameFilter {
 
   constructor(
     txMac?: string,
-    private readonly acceptAllTypes = false
+    private readonly acceptAllTypes = false,
+    private readonly retryGapUs = RETRY_GAP_US
   ) {
     this.txMac = txMac ?? null
   }
@@ -44,7 +46,7 @@ export class FrameFilter {
         this.lastAcceptedEsp === null
           ? Infinity
           : frame.localTimestamp - this.lastAcceptedEsp
-      if (gap >= 0 && gap < RETRY_GAP_US) return "retry"
+      if (gap >= 0 && gap < this.retryGapUs) return "retry"
       this.lastAccepted = now
       this.lastAcceptedEsp = frame.localTimestamp
       return "accepted"

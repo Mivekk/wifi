@@ -29,7 +29,7 @@ Zmienne środowiskowe (opcjonalne):
   2. uśrednianie bloków po 5 ramek: szum CSI w spoczynku jest prawie biały, a ruch człowieka wolny,
   3. kanał **kształtu**: energia 2 składowych głównych (PCA) okna 2 s, bo ruch zmienia podnośne w skorelowany sposób,
   4. kanał **mocy**: zmienność RSSI w oknie 2 s,
-  5. kalibracja pustej strefy tylko na żądanie (przycisk: 5 s na odejście, potem 15 s pomiaru, razem z detektorem
+  5. kalibracja pustej strefy tylko na żądanie (przycisk: 5 s na odejście, potem 60 s pomiaru, `lib/csi/timing.ts`, razem z detektorem
      obecności). Jakość jest sprawdzana: jeśli najwyższa wartość cechy ruchu w kalibracji przekracza 3,5× jej medianę,
      UI ostrzega, że ktoś przeszedł przez strefę. Ostrzeżenie pojawia się też po restarcie odbiornika i po przerwie
      w danych > 10 s; próg = max(mediana + 8·MAD, 1,5·mediana) osobno dla kanałów (RSSI co najmniej 2,8 dB),

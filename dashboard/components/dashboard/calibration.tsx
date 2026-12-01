@@ -6,8 +6,16 @@ import { TriangleAlertIcon } from "lucide-react"
 import { beep } from "@/components/dashboard/beep"
 import { Button } from "@/components/ui/button"
 import type { EngineStatus } from "@/lib/csi/engine"
+import {
+  CALIBRATION_DELAY_MS,
+  CALIBRATION_MS,
+  formatDuration,
+} from "@/lib/csi/timing"
 
-/** Przycisk kalibracji z odliczaniem: 5 s na odejście, potem 15 s pomiaru; sygnał na starcie i końcu pomiaru. */
+/**
+ * Przycisk kalibracji z odliczaniem: CALIBRATION_DELAY_MS na odejście, potem CALIBRATION_MS pomiaru
+ * (lib/csi/timing.ts); sygnał na starcie i końcu pomiaru.
+ */
 export function CalibrateButton({
   status,
   connected,
@@ -60,7 +68,7 @@ export function CalibrationBanner({
   const text =
     status.warning ??
     (!status.calibrated
-      ? "System nie jest skalibrowany. Kliknij „Kalibruj pustą strefę”, odejdź ≥ 2 m od płytek (także od laptopa przy odbiorniku) i stój nieruchomo 15 s."
+      ? `System nie jest skalibrowany. Kliknij „Kalibruj pustą strefę”, w ${formatDuration(CALIBRATION_DELAY_MS)} odejdź ≥ 2 m od płytek (także od laptopa przy odbiorniku) i stój nieruchomo przez ${formatDuration(CALIBRATION_MS)}.`
       : null)
   if (!text) return null
   return (

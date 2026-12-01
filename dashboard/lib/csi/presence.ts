@@ -57,6 +57,8 @@ export type PresenceOptions = {
   scoreChannels: PresenceChannel[]
   /** czy kanał MCS może wstrzymywać doganianie dryfu profilu (false = osobna histereza tylko z kanałów CSI) */
   rateGatesAdaptation: boolean
+  /** profil odniesienia dogania dryf ze stałą czasową ~tylu ramek (1500 = 30 s przy 50 pkt/s) */
+  adaptFrames: number
 }
 
 export const DEFAULT_PRESENCE_OPTIONS: PresenceOptions = {
@@ -81,6 +83,7 @@ export const DEFAULT_PRESENCE_OPTIONS: PresenceOptions = {
   locRateWeight: 0.5,
   scoreChannels: ["shape", "rssi", "rate"],
   rateGatesAdaptation: false,
+  adaptFrames: 1500,
 }
 
 /** Dolne granice szumu (w jednostkach znormalizowanej amplitudy i dB). */
@@ -94,8 +97,7 @@ const MIN_RSSI_THRESHOLD_DB = 2
 const MIN_TYPE_FRAMES = 25
 /** Najmniej bloków z fazy stania, z których powstaje odcisk (~1 s danych). */
 const MIN_HOLD_BLOCKS = 10
-/** Profil odniesienia dogania dryf ze stałą czasową ~ADAPT_FRAMES ramek (~30 s), gdy nikogo nie ma i wynik < progu. */
-const ADAPT_FRAMES = 1500
+/** Profil odniesienia dogania dryf (stała czasowa: opcja adaptFrames), gdy nikogo nie ma i wynik < progu. */
 const ADAPT_BELOW_SCORE = 1
 
 export type PresenceChannel = "shape" | "rssi" | "micro" | "anchor" | "rate"
@@ -280,8 +282,9 @@ export class PresenceDetector {
       (this.adaptScore ?? Infinity) < ADAPT_BELOW_SCORE
     ) {
       for (let k = 0; k < SUBCARRIER_COUNT; k++)
-        base.profile[k] += (norm[k] - base.profile[k]) / ADAPT_FRAMES
-      base.rssi += (frame.rssi - base.rssi) / ADAPT_FRAMES
+        base.profile[k] +=
+          (norm[k] - base.profile[k]) / this.options.adaptFrames
+      base.rssi += (frame.rssi - base.rssi) / this.options.adaptFrames
     }
     if (++this.blockCount >= this.options.blockFrames) this.closeBlock(now)
   }

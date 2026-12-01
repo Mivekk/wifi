@@ -52,6 +52,7 @@ const CSI_VALUES = 128
  * przesunięte pola i dawała fałszywy „restart odbiornika” (NaN jako czas) albo amplitudy z dwóch ramek (2026-12-01).
  */
 export function parseCsiLine(line: string): CsiFrame | null {
+  if (line.startsWith("CSIX,")) return parseCompactLine(line)
   if (!line.startsWith("CSI_DATA") || line.indexOf("CSI_DATA", 1) !== -1)
     return null
   const open = line.indexOf("[")
@@ -59,6 +60,8 @@ export function parseCsiLine(line: string): CsiFrame | null {
   if (open < 0 || close < open || close !== line.length - 1) return null
 
   const meta = line.slice(0, open).split(",")
+  // MAC małymi literami (np. strumień z innego firmware) sprowadzamy do zapisu z ESP32-CSI-Tool.
+  if (meta[2]) meta[2] = meta[2].toUpperCase()
   if (
     meta.length !== META_FIELDS ||
     meta[META_FIELDS - 1] !== "" ||
@@ -85,6 +88,73 @@ export function parseCsiLine(line: string): CsiFrame | null {
   )
     return null
 
+  const [rssi, sigMode, mcs, bandwidth, noiseFloor, channel, localTimestamp] =
+    numbers
+  return toFrame(
+    {
+      mac: meta[2],
+      rssi,
+      sigMode,
+      mcs,
+      bandwidth,
+      noiseFloor,
+      channel,
+      localTimestamp,
+    },
+    secondaryChannel,
+    raw
+  )
+}
+
+/**
+ * Zwarta linia z naszego firmware (od 2026-12-01, potrzebna powyżej ~150 ramek/s przy 921600 bd):
+ * `CSIX,mac,rssi,sig_mode,mcs,cwb,noise_floor,channel,secondary_channel,local_timestamp,len,hex`,
+ * gdzie hex to 128 bajtów CSI (int8 w kodzie uzupełnień do dwóch), po 2 znaki. Sklejona linia ma inną liczbę pól
+ * albo znaki spoza hex, więc odpada tak jak w formacie CSI_DATA.
+ */
+function parseCompactLine(line: string): CsiFrame | null {
+  const f = line.split(",")
+  if (f.length !== 12) return null
+  const mac = f[1].toUpperCase()
+  if (!MAC.test(mac)) return null
+  if (f.slice(2, 11).some((x) => x.trim() === "")) return null
+  const numbers = f.slice(2, 11).map(Number)
+  if (numbers.some((n) => !Number.isFinite(n))) return null
+  const [
+    rssi,
+    sigMode,
+    mcs,
+    bandwidth,
+    noiseFloor,
+    channel,
+    secondary,
+    localTimestamp,
+    len,
+  ] = numbers
+  if (rssi > 0 || rssi < -110 || ![0, 1, 2].includes(secondary)) return null
+  const hex = f[11]
+  if (
+    len !== CSI_VALUES ||
+    hex.length !== 2 * CSI_VALUES ||
+    !/^[0-9a-f]+$/i.test(hex)
+  )
+    return null
+  const raw = new Int8Array(CSI_VALUES)
+  for (let i = 0; i < CSI_VALUES; i++)
+    raw[i] = (parseInt(hex.slice(2 * i, 2 * i + 2), 16) << 24) >> 24
+  return toFrame(
+    { mac, rssi, sigMode, mcs, bandwidth, noiseFloor, channel, localTimestamp },
+    secondary,
+    raw
+  )
+}
+
+/** Amplitudy użytecznych podnośnych z surowego bufora LLTF (układ zależy od secondary_channel). */
+function toFrame(
+  meta: Omit<CsiFrame, "amplitude" | "raw">,
+  secondaryChannel: number,
+  raw: ArrayLike<number>
+): CsiFrame {
   // Każda podnośna to para (część urojona, część rzeczywista).
   const amplitude = new Float32Array(SUBCARRIER_COUNT)
   const ht20 = secondaryChannel === 0
@@ -98,20 +168,7 @@ export function parseCsiLine(line: string): CsiFrame | null {
     amplitude[PLUS_ONE] =
       (amplitude[PLUS_ONE - 1] + amplitude[PLUS_ONE + 1]) / 2
 
-  const [rssi, sigMode, mcs, bandwidth, noiseFloor, channel, localTimestamp] =
-    numbers
-  return {
-    mac: meta[2],
-    rssi,
-    sigMode,
-    mcs,
-    bandwidth,
-    noiseFloor,
-    channel,
-    localTimestamp,
-    amplitude,
-    raw: Int8Array.from(raw),
-  }
+  return { ...meta, amplitude, raw: Int8Array.from(raw) }
 }
 
 /** Ramki różnych typów mają inne wzmocnienie i profil, więc nie wolno ich mieszać w jednym oknie. */

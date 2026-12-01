@@ -23,6 +23,9 @@ RSSI wyższe o ~5 dB, więcej szumu). Do tego HT40 zajmował kanały 9–13, co 
     ustawiana po starcie i po każdym połączeniu;
   - 15 s tolerancji braku beaconów;
   - wypis `STA_CONFIG,...` (wynik ustawienia prędkości, moc TX, powód resetu).
+- `_components/csi_component.h` (2026-12-01, wieczór): zwarta linia `CSIX` (tylko używane pola i surowe CSI jako hex,
+  ~310 B zamiast ~600 B) zamiast `CSI_DATA`, żeby przy 200 ramkach/s UART 921600 bd nie był wąskim gardłem
+  (stary format: `CSI_COMPACT_HEX 0`);
 - `_components/csi_component.h`:
   - ramki spoza listy nadajników (`csi_tx_mac_filter[]`, `CSI_MAX_TX = 4`) są tylko liczone (`CSI_FOREIGN_DROPPED,n` co 1 s),
     żeby obce ESP32 na kanale nie zapchały UART;

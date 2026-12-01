@@ -33,6 +33,8 @@ export type DetectorOptions = {
   /** alarm włącza się po `enterBlocks` blokach powyżej progu, gaśnie po `exitBlocks` blokach poniżej 0,8 progu */
   enterBlocks: number
   exitBlocks: number
+  /** średnia typu ramki z ostatnich ~tylu ramek (500 = 10 s przy 50 pkt/s) */
+  typeMeanFrames: number
 }
 
 export const DEFAULT_OPTIONS: DetectorOptions = {
@@ -49,6 +51,7 @@ export const DEFAULT_OPTIONS: DetectorOptions = {
   // 4 s (40 bloków po 5 ramek) poniżej 0,8 progu, zanim alarm zgaśnie: chodzenie ma przerwy, a przy 1 s
   // alarm migał. Część wariantu z badania z progiem RSSI 2,8 dB.
   exitBlocks: 40,
+  typeMeanFrames: 500,
 }
 
 /** Pierwsza wersja detektora (std w oknie 1 s, bez filtra), zostawiona do porównań. */
@@ -64,6 +67,7 @@ export const V1_OPTIONS: DetectorOptions = {
   thresholdFloor: 1.8,
   enterBlocks: 1,
   exitBlocks: 25,
+  typeMeanFrames: 500,
 }
 
 /** Minimalne progi chronią przed dzieleniem przez ~0 (np. RSSI potrafi stać w miejscu co do 1 dB). */
@@ -74,8 +78,6 @@ export const V1_OPTIONS: DetectorOptions = {
  */
 const MIN_THRESHOLD = { amp: 1e-4, rssi: 2.8 }
 const ALARM_EXIT_RATIO = 0.8
-/** Średnia typu ramki to średnia z ostatnich ~TYPE_MEAN_FRAMES ramek (wolne dryfy, nie ruch). */
-const TYPE_MEAN_FRAMES = 500
 /** Przerwa w ramkach dłuższa niż to (np. nadajnik odłączony i przestawiony) zeruje historię detektora. */
 const HISTORY_GAP_MS = 3000
 
@@ -219,7 +221,8 @@ export class MotionDetector {
     }
     const shape = norm.map((v, k) => v - mean.profile[k])
     const rssi = frame.rssi - mean.rssi
-    mean.n = Math.min(mean.n + 1, TYPE_MEAN_FRAMES)
+    // średnia z ostatnich ~typeMeanFrames ramek: wolne dryfy, nie ruch
+    mean.n = Math.min(mean.n + 1, this.options.typeMeanFrames)
     for (let k = 0; k < SUBCARRIER_COUNT; k++)
       mean.profile[k] += shape[k] / mean.n
     mean.rssi += rssi / mean.n

@@ -472,3 +472,17 @@ Wszystkie trzy pliki ponownie sprawdziłem `--dry-run`: aplikują się czysto. F
     filtr jednego MAC i nie trzeba go wgrywać ponownie.
 - **Nowe ustawienie płytek:** odbiornik na środku górnej krawędzi strefy (przy laptopie), nadajnik na środku dolnej,
   na jednej linii, a nie po przekątnej. Długość łącza na mapie 0,86 boku strefy.
+
+## 2026-12-01 — 200 ramek/s na naszym firmware
+- **Cel:** sprawdzić najwyższą częstotliwość nadawania, którą da się odebrać (na prośbę, tymczasowo; fair play
+  zaleca niski packet rate, a pomiar przez decymację nie pokazał zysku powyżej 25 ramek/s).
+- **Wąskie gardło: UART.** Linia `CSI_DATA` ma ~600 B, więc przy 921600 bd mieści się ~150 linii/s. Odbiornik
+  wysyła teraz zwartą linię `CSIX` (pola, których używamy, i 128 bajtów CSI jako hex, ≤ 312 B). Parser sprawdzony
+  na 2000 ramkach z nagrania: identyczne ramki w obu formatach; stare nagrania nadal się czytają.
+- **Nadajnik:** `CONFIG_PACKET_RATE=200` (siatka 5 ms przy FreeRTOS 1000 Hz). Dashboard: `CSI_RATE=200` skaluje
+  okna detektorów, żeby trwały tyle co przy 50 ramkach/s, a odstęp ponowień w filtrze spada z 5 do 1,5 ms.
+- **Pomiar (płytki w hali, RSSI −81 dBm):**
+  - odbiornik wysłał 202 linie/s, obciążenie UART 69%;
+  - dashboard przyjął 158 unikalnych ramek/s, pominął 60 ponowień/s, odrzucił 0 linii.
+- **Wniosek:** 200 ramek/s przechodzi przez UART z zapasem. Przy słabym sygnale około jednej czwartej ramek to
+  jednak ponowienia, a część się gubi. Przy 50 ramkach/s ponowień było ~9%.
