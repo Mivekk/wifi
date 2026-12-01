@@ -1,0 +1,4 @@
+# artefakty kompilacji ESP-IDF
+esp32-csi-tool/*/build/
+esp32-csi-tool/*/sdkconfig
+esp32-csi-tool/*/sdkconfig.old
