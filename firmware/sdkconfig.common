@@ -1,7 +1,7 @@
 # Wspólne ustawienia ESP32-CSI-Tool (odbiornik active_ap i nadajnik active_sta).
-# SSID/hasło/kanał MUSZĄ być identyczne na obu płytkach.
+# SSID i kanał MUSZĄ być identyczne na obu płytkach. Hasło sieci łącza jest w sdkconfig.secrets
+# (poza repozytorium, wzór: sdkconfig.secrets.example) i też musi być takie samo na obu płytkach.
 CONFIG_ESP_WIFI_SSID="MIVEKK_CSI"
-CONFIG_ESP_WIFI_PASSWORD="JtBjaD3ukU3kuQU9"
 # Kanał 13: 1/6/11 zatłoczone (skan nmcli 2026-12-01, w tym inne ESP na kanale 1).
 CONFIG_WIFI_CHANNEL=13
 
