@@ -19,9 +19,11 @@ import {
 export function CalibrateButton({
   status,
   connected,
+  className,
 }: {
   status: EngineStatus | undefined
   connected: boolean
+  className?: string
 }) {
   const audio = React.useRef<AudioContext | null>(null)
   const phase = status?.calibration?.phase ?? null
@@ -41,6 +43,7 @@ export function CalibrateButton({
     <Button
       size="sm"
       variant="outline"
+      className={className}
       disabled={!connected || status?.calibrating}
       onClick={() => {
         audio.current ??= new AudioContext()

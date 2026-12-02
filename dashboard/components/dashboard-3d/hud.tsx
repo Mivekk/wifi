@@ -20,6 +20,10 @@ import { cn } from "@/lib/utils"
 // nauka mapy), przełącznik sylwetki i alert „wykryto przekroczenie”, gdy linia łącza jest czerwona.
 // Reszta ekranu przepuszcza kliknięcia do sceny (obrót kamery).
 
+/** Jednakowe przyciski w prawym górnym rogu: zaokrąglone, cienka obwódka, półprzezroczyste tło. */
+const PILL =
+  "inline-flex h-8 items-center rounded-full border border-white/12 bg-white/[0.04] px-3.5 text-xs font-normal text-white/80 hover:bg-white/10 hover:text-white dark:border-white/12 dark:bg-white/[0.04] dark:hover:bg-white/10"
+
 const KINDS: Record<ActivityKind, string> = {
   still: "bezruch",
   slow: "ruch powolny",
@@ -93,26 +97,7 @@ export function Hud({
               </span>
             )}
           </div>
-          <span>
-            widok 3D · kanał {stats?.channel ?? "—"} · {stats?.rate ?? "—"}{" "}
-            pkt/s · RSSI {stats?.rssi ?? "—"} dBm
-            {stats && stats.foreignRate + stats.foreignDroppedRate > 0
-              ? ` · obce ${stats.foreignRate + stats.foreignDroppedRate}/s`
-              : ""}
-            {scene
-              ? ` · ${scene.fps} fps${scene.quality > 0 ? ` (jakość obniżona ${scene.quality}/${scene.levels - 1})` : ""}`
-              : ""}
-          </span>
-        </div>
-        <div className="pointer-events-auto flex flex-wrap items-center gap-2">
-          <label className="mr-2 flex cursor-pointer items-center gap-2 select-none">
-            <Switch
-              checked={showFigure}
-              onCheckedChange={(checked) => onShowFigure(checked)}
-            />
-            sylwetka
-          </label>
-          <span className="mr-1 flex items-center gap-1.5">
+          <span className="flex items-center gap-1.5">
             <span
               className={cn(
                 "size-1.5 rounded-full",
@@ -125,9 +110,27 @@ export function Hud({
                 : "połączono"
               : (status?.error ?? "brak połączenia")}
           </span>
+          <span>
+            kanał {stats?.channel ?? "—"} · {stats?.rate ?? "—"} pkt/s · RSSI{" "}
+            {stats?.rssi ?? "—"} dBm
+            {stats && stats.foreignRate + stats.foreignDroppedRate > 0
+              ? ` · obce ${stats.foreignRate + stats.foreignDroppedRate}/s`
+              : ""}
+            {scene ? ` · ${scene.fps} fps` : ""}
+          </span>
+        </div>
+        <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-2 font-sans">
+          <label className={cn(PILL, "cursor-pointer gap-2.5 select-none")}>
+            <Switch
+              checked={showFigure}
+              onCheckedChange={(checked) => onShowFigure(checked)}
+            />
+            Sylwetka
+          </label>
           {!sim && (
             <>
               <CalibrateButton
+                className={PILL}
                 status={status}
                 connected={state.connected && !state.noData}
               />
@@ -135,6 +138,7 @@ export function Hud({
                 <Button
                   size="sm"
                   variant="outline"
+                  className={PILL}
                   onClick={() => anchors({ action: "route_stop" })}
                 >
                   Przerwij naukę
@@ -143,6 +147,7 @@ export function Hud({
                 <Button
                   size="sm"
                   variant="outline"
+                  className={PILL}
                   disabled={!state.calibrated || busy || !!learning}
                   onClick={() => anchors({ action: "route" })}
                   title="Prowadzi przez 5 miejsc: przy odbiorniku, na środku, przy nadajniku, z lewej i z prawej"
@@ -152,7 +157,8 @@ export function Hud({
               )}
               <Button
                 size="sm"
-                variant="ghost"
+                variant="outline"
+                className={PILL}
                 disabled={!presence?.anchors.length && !route}
                 onClick={() => anchors({ action: "clear" })}
               >
@@ -162,7 +168,10 @@ export function Hud({
           )}
           <Link
             href={sim ? "/3d" : "/"}
-            className={buttonVariants({ size: "sm", variant: "ghost" })}
+            className={cn(
+              buttonVariants({ size: "sm", variant: "outline" }),
+              PILL
+            )}
           >
             {sim ? "Dane na żywo" : "Widok 2D"}
           </Link>
@@ -189,7 +198,7 @@ export function Hud({
       {link === "intrusion" && <IntrusionAlert />}
 
       <footer className="flex flex-col items-start justify-between gap-6 md:flex-row md:items-end">
-        <section className="flex w-full max-w-sm flex-col gap-3 pb-10">
+        <section className="flex w-full max-w-sm flex-col gap-3">
           <div className="flex flex-col gap-2">
             <Meter
               label="ruch"
