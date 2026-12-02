@@ -60,6 +60,7 @@ function View({
   const state = React.useMemo(() => viewState(tick, online), [tick, online])
   const [stats, setStats] = React.useState<SceneStats | null>(null)
   const [showFigure, setShowFigure] = useStoredFlag(FIGURE_KEY, true)
+  const [showAlarm, setShowAlarm] = useStoredFlag(ALARM_KEY, true)
   return (
     <main className="fixed inset-0 overflow-hidden bg-black text-white">
       <SceneView
@@ -77,13 +78,17 @@ function View({
         scene={stats}
         showFigure={showFigure}
         onShowFigure={setShowFigure}
+        showAlarm={showAlarm}
+        onShowAlarm={setShowAlarm}
       />
     </main>
   )
 }
 
-/** Wybór przełącznika sylwetki, zapamiętany w tej przeglądarce (to tylko wygoda: bez localStorage działa domyślny). */
+/** Wybór przełączników sylwetki i alarmu, zapamiętany w tej przeglądarce (to tylko wygoda: bez localStorage działa domyślny). */
 const FIGURE_KEY = "csi-3d:figure"
+/** Alert „wykryto przekroczenie” w HUD; wyłączony: o wtargnięciu mówi tylko kolor linii łącza. */
+const ALARM_KEY = "csi-3d:alarm"
 const STORED_EVENT = "csi-3d:stored"
 
 function useStoredFlag(key: string, fallback: boolean) {

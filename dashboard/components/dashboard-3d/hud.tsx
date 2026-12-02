@@ -39,6 +39,8 @@ export function Hud({
   scene,
   showFigure,
   onShowFigure,
+  showAlarm,
+  onShowAlarm,
 }: {
   tick: Tick | null
   state: ViewState
@@ -49,6 +51,9 @@ export function Hud({
   scene: SceneStats | null
   showFigure: boolean
   onShowFigure: (show: boolean) => void
+  /** alert przy wtargnięciu; wyłączony: zmienia się tylko kolor linii */
+  showAlarm: boolean
+  onShowAlarm: (show: boolean) => void
 }) {
   const status = tick?.status
   const stats = tick?.stats
@@ -127,6 +132,13 @@ export function Hud({
             />
             Sylwetka
           </label>
+          <label className={cn(PILL, "cursor-pointer gap-2.5 select-none")}>
+            <Switch
+              checked={showAlarm}
+              onCheckedChange={(checked) => onShowAlarm(checked)}
+            />
+            Alarm
+          </label>
           {!sim && (
             <>
               <CalibrateButton
@@ -195,7 +207,7 @@ export function Hud({
         {error && <p className="text-center text-xs text-amber-400">{error}</p>}
       </div>
 
-      {link === "intrusion" && <IntrusionAlert />}
+      {showAlarm && link === "intrusion" && <IntrusionAlert />}
 
       <footer className="flex flex-col items-start justify-between gap-6 md:flex-row md:items-end">
         <section className="flex w-full max-w-sm flex-col gap-3">
