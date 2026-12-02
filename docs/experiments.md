@@ -254,7 +254,8 @@ W nowszym ustawieniu płytek (RSSI ok. -61 dBm, SNR 34 dB) jest ~95–99% HT40, 
 - Przyczyny pozostają hipotezami: „legacy = ostatnie retransmisje”, „zakłócenia na paśmie 40 MHz”, „CP2102 powtarza pakiety” i „brownout = spadek RSSI”.
 
 ### Patche (zweryfikowane)
-Pliki leżą w `/tmp/claude-1000/-home-mivekk-wifi/4e671a94-94ef-43df-9ae8-2ed0b41d4d7e/scratchpad/audit/firmware/`:
+Pliki leżały w tymczasowym katalogu roboczym asystenta AI i się nie zachowały. Zastosowana wersja jest w
+`firmware/esp32-csi-tool/` (commit `f666c4d`, opis zmian w `NOTICE.md`):
 - `firmware_patch.diff` (stosować przez `patch -p1` w ~/ESP32-CSI-Tool)
 - `sdkconfig_patch.diff` i `parse_ts_companion.diff` (stosować przez `patch -p1` w /home/mivekk/wifi)
 

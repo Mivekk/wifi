@@ -2,3 +2,6 @@
 esp32-csi-tool/*/build/
 esp32-csi-tool/*/sdkconfig
 esp32-csi-tool/*/sdkconfig.old
+
+# hasło sieci łącza, poza repozytorium (wzór: sdkconfig.secrets.example)
+sdkconfig.secrets
