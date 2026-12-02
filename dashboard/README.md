@@ -65,7 +65,7 @@ klasycznego widoku). Nie ma w niej nowych detektorów, rysuje paczki `Tick` z `/
   2. uśrednianie bloków po 5 ramek: szum CSI w spoczynku jest prawie biały, a ruch człowieka wolny,
   3. kanał **kształtu**: energia 2 składowych głównych (PCA) okna 2 s, bo ruch zmienia podnośne w skorelowany sposób,
   4. kanał **mocy**: zmienność RSSI w oknie 2 s,
-  5. kalibracja pustej strefy tylko na żądanie (przycisk: 5 s na odejście, potem 60 s pomiaru, `lib/csi/timing.ts`, razem z detektorem
+  5. kalibracja pustej strefy tylko na żądanie (przycisk: 5 s na odejście, potem 30 s pomiaru, `lib/csi/timing.ts`, razem z detektorem
      obecności). Jakość jest sprawdzana: jeśli najwyższa wartość cechy ruchu w kalibracji przekracza 3,5× jej medianę,
      UI ostrzega, że ktoś przeszedł przez strefę. Ostrzeżenie pojawia się też po restarcie odbiornika i po przerwie
      w danych > 10 s; próg = max(mediana + 8·MAD, 1,5·mediana) osobno dla kanałów (RSSI co najmniej 2,8 dB),
@@ -117,9 +117,10 @@ klasycznego widoku). Nie ma w niej nowych detektorów, rysuje paczki `Tick` z `/
     macierz pomyłek, trafność, opóźnienie i pusta strefa (kalibracja krzyżowa) na nagraniu z etykietami, test
     syntetyczny (wentylator, człowiek, głośniejszy kanał) i nagranie według protokołu z wentylatorem.
 - **Czarna skrzynka**: serwer trzyma ostatnie 10 min surowych linii CSI i zdarzeń (kalibracja, nauka punktów,
-  włączenia/wyłączenia obecności i alarmu). `POST /api/dump` zapisuje je do `data/dumps/` (poza gitem).
+  włączenia/wyłączenia obecności i alarmu). `POST /api/dump` zapisuje je do `data/dumps/` (poza gitem; jedno przykładowe nagranie jest w repozytorium,
+  jak je odtworzyć: główne [README](../README.md), sekcja 3.5).
 - `pnpm eval <plik>` (`scripts/evaluate.ts`): odtwarza zrzut czarnej skrzynki lub surowy zrzut z portu
-  (pierwsze 10 s = kalibracja, reszta = pusta strefa) przez warianty detektora ruchu i detektor obecności;
+  (pierwsze 30 s = kalibracja jak na żywo, `CALIBRATION_MS`; reszta = pusta strefa) przez warianty detektora ruchu i detektor obecności;
   wypisuje wyniki i fałszywe alarmy/min.
 - **Porównanie algorytmów offline** (`lib/csi/algorithms/`, `scripts/compare.ts`): nasze detektory i algorytmy
   z innych projektów i publikacji na tych samych ramkach nagrania. Każdy kalibruje się sam na odcinku kalibracji
@@ -135,9 +136,10 @@ klasycznego widoku). Nie ma w niej nowych detektorów, rysuje paczki `Tick` z `/
 
 ## Sesje pomiarowe i analiza (EXP-01…03, ewaluacja końcowa)
 
-Packet rate jest jeden dla wszystkich eksperymentów: **200 pkt/s** (`firmware/sdkconfig.sta`, `CSI_RATE=200`
-w `.env.local`; okna detektorów są skalowane do tej wartości). Inny rate: `RATE=10 ./firmware/build_flash.sh sta PORT` (np. płytka C jako generator zakłóceń
-10 i 50 pkt/s). Odbiornik ma na liście `CSI_TX_MACS` tylko nadajnik A, więc ramki płytki C są wycinane w firmware
+Packet rate nadajnika A we wszystkich sesjach pomiarowych EXP-01…05: **50 pkt/s** (`firmware/sdkconfig.sta`,
+`CSI_RATE=50` w `.env.local`; okna detektorów są skalowane do tej wartości). Pilot 01 na 200 pkt/s gubił ok. 18% ramek
+(`docs/wyniki-eksperymentow.md`). Inny rate: `RATE=10 ./firmware/build_flash.sh sta PORT` (np. płytka C jako generator
+zakłóceń 10 i 50 pkt/s). Odbiornik ma na liście `CSI_TX_MACS` tylko nadajnik A, więc ramki płytki C są wycinane w firmware
 i liczone w `CSI_FOREIGN_DROPPED` (dawka zakłócenia, kolumna `foreign_dropped`). Ustaw też `CSI_TX_MAC` (nadajnik A).
 
 1. Panel „Sesja pomiarowa”: EXP, etykieta, miejsce → **Start sesji**, potem **Skan kanałów**.
@@ -167,19 +169,8 @@ Jeszcze niezrobione: procenty z kalibracji (`anomaly`, `p_present`, `p_moving` �
 
 ## Zależności
 
-| Pakiet | Licencja |
-|---|---|
-| [Next.js](https://github.com/vercel/next.js) | MIT |
-| [React](https://github.com/facebook/react) | MIT |
-| [shadcn/ui](https://github.com/shadcn-ui/ui) | MIT |
-| [Base UI](https://github.com/mui/base-ui) | MIT |
-| [Tailwind CSS](https://github.com/tailwindlabs/tailwindcss) | MIT |
-| [lucide-react](https://github.com/lucide-icons/lucide) | ISC |
-| [next-themes](https://github.com/pacocoursey/next-themes) | MIT |
-| [node-serialport](https://github.com/serialport/node-serialport) | MIT |
-| [tsx](https://github.com/privatenumber/tsx) (dev, `pnpm eval`) | MIT |
-| [three.js](https://github.com/mrdoob/three.js) (widok 3D: scena, OrbitControls, etykiety CSS2D) | MIT |
-| [@types/three](https://github.com/DefinitelyTyped/DefinitelyTyped) (dev) | MIT |
+Pełna lista zależności z linkami i licencjami, razem z zależnościami pośrednimi, firmware i fontami, jest w głównym
+[README](../README.md) (sekcja 7). Niżej tylko algorytmy porównawcze, bo dotyczą kodu z `lib/csi/algorithms/`.
 
 ### Algorytmy porównawcze (źródła i licencje)
 

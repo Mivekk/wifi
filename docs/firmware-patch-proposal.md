@@ -4,11 +4,10 @@ Stan: zastosowane w `firmware/esp32-csi-tool/` (opis zmian i licencja: `firmware
 wgrane na odbiornik i nadajnik 2026-12-01. Wynik weryfikacji: `docs/experiments.md` („Firmware: 20 MHz i stała prędkość”).
 Poniżej oryginalna propozycja z audytu.
 
-Zweryfikowany patch (zastosowany 2026-12-01). Pełne pliki:
-  /tmp/claude-1000/-home-mivekk-wifi/4e671a94-94ef-43df-9ae8-2ed0b41d4d7e/scratchpad/audit/firmware/firmware_patch.diff      (patch -p1 w ~/ESP32-CSI-Tool)
-  /tmp/claude-1000/-home-mivekk-wifi/4e671a94-94ef-43df-9ae8-2ed0b41d4d7e/scratchpad/audit/firmware/sdkconfig_patch.diff     (patch -p1 w /home/mivekk/wifi)
-  /tmp/claude-1000/-home-mivekk-wifi/4e671a94-94ef-43df-9ae8-2ed0b41d4d7e/scratchpad/audit/firmware/parse_ts_companion.diff  (patch -p1 w /home/mivekk/wifi)
-Dziś ponownie sprawdzone --dry-run: wszystkie trzy aplikują się czysto. Build ESP-IDF v4.3 dla obu ról bez ostrzeżeń (kopia robocza, bez flashowania).
+Zweryfikowany patch (zastosowany 2026-12-01). Pliki `.diff` (firmware, sdkconfig, parse.ts) powstały w tymczasowym
+katalogu roboczym asystenta AI i się nie zachowały. Zastosowana wersja jest w repozytorium: firmware w commicie `f666c4d`
+(opis zmian: `firmware/esp32-csi-tool/NOTICE.md`), parser w historii `dashboard/lib/csi/parse.ts`.
+Przed wdrożeniem sprawdzone --dry-run: wszystkie trzy aplikowały się czysto. Build ESP-IDF v4.3 dla obu ról bez ostrzeżeń (kopia robocza, bez flashowania).
 Wdrożenie w jednym kroku: flash STA i AP, wdrożenie parse.ts, rekalibracja. NIE ustawiać stałej 6M, jeśli AP zostaje w HT40.
 
 Najważniejsze fragmenty:
@@ -57,6 +56,7 @@ Najważniejsze fragmenty:
 +amplituda +1 interpolowana z sąsiadów (indeks 1 leży w nieważnym pierwszym słowie)
 Regresja: 27506/27506 identycznych amplitud na starych danych HT40; syntetyczna linia HT20 zmapowana poprawnie.
 
-Po flashu oczekiwane: rate=11, sig_mode=0, mcs=0, cwb=0, aggregation=0, secondary_channel=0, zera na indeksach 0 i 27..37, okres TX 20,000 ms. Sprawdzić skryptem:
-  /tmp/claude-1000/-home-mivekk-wifi/4e671a94-94ef-43df-9ae8-2ed0b41d4d7e/scratchpad/audit/firmware/verify_capture.py
+Po flashu oczekiwane: rate=11, sig_mode=0, mcs=0, cwb=0, aggregation=0, secondary_channel=0, zera na indeksach 0 i 27..37, okres TX 20,000 ms.
+Skrypt sprawdzający (`verify_capture.py`) też był tylko w katalogu roboczym; wynik sprawdzenia po flashu jest w
+`docs/experiments.md` („Firmware: 20 MHz i stała prędkość nadawania”).
 Jeśli strata wzrośnie (porównać 5 min przed i po), fallback: WIFI_PHY_RATE_12M.
