@@ -235,48 +235,6 @@ export function Hud({
             </div>
           </div>
         </section>
-
-        <section className="hidden max-w-xs flex-col gap-1.5 text-[10px] leading-relaxed md:flex">
-          <Legend
-            swatch="bg-white"
-            text="TX / RX — płytki ESP32 na słupkach półrogatek"
-          />
-          <Legend
-            swatch="bg-red-600"
-            text="rogatki opuszczone — alert pociągu (uzbrojony)"
-          />
-          <span className="flex flex-col gap-1">
-            linia łącza TX–RX:
-            <span className="flex flex-wrap gap-x-3 gap-y-1">
-              <Chip swatch="bg-emerald-400" text="wolne" />
-              <Chip swatch="bg-amber-400" text="wykrywanie" />
-              <Chip swatch="bg-red-500" text="ktoś między rogatkami" />
-              <Chip swatch="bg-zinc-300" text="bez alertu pociągu" />
-              <Chip swatch="bg-zinc-600" text="brak danych" />
-            </span>
-          </span>
-          {showFigure && (
-            <>
-              <Legend
-                swatch="bg-blue-500"
-                text="sylwetka i kropki — gdzie model widzi człowieka"
-              />
-              <Legend
-                swatch="bg-blue-500/40"
-                text="przezroczysta sylwetka — lustro, którego jedno łącze nie odróżnia"
-              />
-            </>
-          )}
-          {!showFigure && (
-            <Legend
-              swatch="bg-blue-500"
-              text="kropki — gdzie model widzi człowieka"
-            />
-          )}
-          <span className="mt-1 text-white/30">
-            przeciągnij: obrót · kółko: zoom · 2× klik: widok startowy
-          </span>
-        </section>
       </footer>
     </div>
   )
@@ -371,15 +329,6 @@ function Meter({
   )
 }
 
-function Legend({ swatch, text }: { swatch: string; text: string }) {
-  return (
-    <span className="flex items-start gap-2">
-      <span className={cn("mt-1.5 size-1.5 shrink-0 rounded-full", swatch)} />
-      {text}
-    </span>
-  )
-}
-
 /**
  * Alert na środku u góry, gdy decyzja to INTRUSION (linia łącza czerwona): same migające na przemian lampy
  * sygnalizatora przejazdowego i napis pod nimi, bez karty i ramki.
@@ -437,15 +386,6 @@ function CrossingLights() {
         </g>
       ))}
     </svg>
-  )
-}
-
-function Chip({ swatch, text }: { swatch: string; text: string }) {
-  return (
-    <span className="flex items-center gap-1.5">
-      <span className={cn("h-0.5 w-3 shrink-0 rounded-full", swatch)} />
-      {text}
-    </span>
   )
 }
 
