@@ -18,6 +18,11 @@ export type CsiFrame = {
   localTimestamp: number
   /** amplituda na użytecznych podnośnych LLTF, uporządkowana od -26 do +26 (bez DC) */
   amplitude: Float32Array
+  /**
+   * oczyszczona faza (rad) na tych samych podnośnych: bez nachylenia (opóźnienie, SFO) i bez stałego offsetu (CFO),
+   * czyli tylko nieliniowa reszta kształtu kanału, bliska 0 (patrz `sanitizePhase`)
+   */
+  phase: Float32Array
   /** surowy bufor CSI z linii (128 × int8, pary urojona/rzeczywista), dla algorytmów porównawczych */
   raw: Int8Array
 }
@@ -151,24 +156,80 @@ function parseCompactLine(line: string): CsiFrame | null {
 
 /** Amplitudy użytecznych podnośnych z surowego bufora LLTF (układ zależy od secondary_channel). */
 function toFrame(
-  meta: Omit<CsiFrame, "amplitude" | "raw">,
+  meta: Omit<CsiFrame, "amplitude" | "phase" | "raw">,
   secondaryChannel: number,
   raw: ArrayLike<number>
 ): CsiFrame {
   // Każda podnośna to para (część urojona, część rzeczywista).
   const amplitude = new Float32Array(SUBCARRIER_COUNT)
+  const re = new Float64Array(SUBCARRIER_COUNT)
+  const im = new Float64Array(SUBCARRIER_COUNT)
   const ht20 = secondaryChannel === 0
   for (const [i, sc] of (ht20
     ? USEFUL_SUBCARRIERS_HT20
     : USEFUL_SUBCARRIERS
   ).entries()) {
-    amplitude[i] = Math.hypot(raw[2 * sc], raw[2 * sc + 1])
+    im[i] = raw[2 * sc]
+    re[i] = raw[2 * sc + 1]
+    amplitude[i] = Math.hypot(re[i], im[i])
   }
   if (ht20)
     amplitude[PLUS_ONE] =
       (amplitude[PLUS_ONE - 1] + amplitude[PLUS_ONE + 1]) / 2
+  const phase = sanitizePhase(re, im, ht20 ? PLUS_ONE : -1)
 
-  return { ...meta, amplitude, raw: Int8Array.from(raw) }
+  return { ...meta, amplitude, phase, raw: Int8Array.from(raw) }
+}
+
+/** numer podnośnej (-26..-1, +1..+26) na pozycji `i` tablic amplitudy i fazy */
+const subcarrierNumber = (i: number) => (i < 26 ? i - 26 : i - 25)
+
+/**
+ * Faza z ESP32 ma w każdej ramce losowe nachylenie po podnośnych (opóźnienie wykrycia pakietu, SFO) i losowy offset
+ * (CFO, brak wspólnego zegara TX i RX), więc surowa jest bezużyteczna. Do tego połówki pasma (podnośne ujemne
+ * i dodatnie) mają osobne offsety: na nagraniu 2026-12-01 różnica średnio −2,25 rad, skacząca o 0,42 rad (std)
+ * między ramkami w pustej strefie. Wszystko usuwamy w dziedzinie zespolonej, bez rozwijania fazy (unwrap myli się
+ * o 2π przy słabym sygnale):
+ * 1. nachylenie = kąt sumy h[k+1]·conj(h[k]) po sąsiednich podnośnych w obrębie połówek (ważony amplitudą),
+ * 2. obrót h[k] o −nachylenie·k, a potem każdej połówki o kąt sumy jej podnośnych (offset połówki),
+ * 3. faza reszty: kąt każdej podnośnej, bliski 0, więc bez przeskoków o 2π.
+ * `skip`: pozycja nieważnej podnośnej (HT20: +1), pomijana w sumach i odtwarzana jako sąsiad +2.
+ */
+export function sanitizePhase(re: Float64Array, im: Float64Array, skip = -1) {
+  const n = re.length
+  const half = n / 2
+  let sr = 0
+  let si = 0
+  for (let k = 0; k + 1 < n; k++) {
+    if (k === skip || k + 1 === skip || k === half - 1) continue
+    // h[k+1] · conj(h[k])
+    sr += re[k + 1] * re[k] + im[k + 1] * im[k]
+    si += im[k + 1] * re[k] - re[k + 1] * im[k]
+  }
+  const slope = Math.atan2(si, sr)
+  const rr = new Float64Array(n)
+  const ri = new Float64Array(n)
+  const cr = [0, 0]
+  const ci = [0, 0]
+  for (let k = 0; k < n; k++) {
+    const a = -slope * subcarrierNumber(k)
+    const c = Math.cos(a)
+    const s = Math.sin(a)
+    rr[k] = re[k] * c - im[k] * s
+    ri[k] = re[k] * s + im[k] * c
+    if (k === skip) continue
+    cr[+(k >= half)] += rr[k]
+    ci[+(k >= half)] += ri[k]
+  }
+  const offset = [0, 1].map((h) => Math.atan2(ci[h], cr[h]))
+  const phase = new Float32Array(n)
+  for (let k = 0; k < n; k++) {
+    const a = Math.atan2(ri[k], rr[k]) - offset[+(k >= half)]
+    phase[k] = Math.atan2(Math.sin(a), Math.cos(a))
+  }
+  // +1 jest pierwszą podnośną górnej połówki, więc ma tylko sąsiada +2 po tej samej stronie offsetu
+  if (skip >= 0 && skip + 1 < n) phase[skip] = phase[skip + 1]
+  return phase
 }
 
 /** Ramki różnych typów mają inne wzmocnienie i profil, więc nie wolno ich mieszać w jednym oknie. */

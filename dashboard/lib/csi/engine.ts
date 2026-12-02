@@ -3,19 +3,32 @@ import path from "node:path"
 
 import { ReadlineParser, SerialPort } from "serialport"
 
-import { MotionDetector } from "./detector"
-import { FrameFilter, RETRY_GAP_US } from "./filter"
+import type { ActivitySnapshot } from "./activity"
+import type { DecisionReason, DecisionState } from "./decision"
 import { frameType, parseCsiLine, type CsiFrame } from "./parse"
 import type { Localization } from "./localize"
-import { PresenceDetector } from "./presence"
+import { createPipeline, RELOCK_MS } from "./pipeline"
+import type { LearnedPoint } from "./presence"
+import { SessionRecorder, TICK_MARK, type SessionStatus } from "./session"
 import { CALIBRATION_DELAY_MS, CALIBRATION_MS } from "./timing"
+import {
+  describePosition,
+  END_ALONG,
+  linkCoords,
+  ROUTE,
+  SIDE_ACROSS,
+  type Ambiguity,
+} from "./zone"
 
 // Silnik CSI: jeden na proces serwera. Czyta port odbiornika (albo strumień WebSocket z zewnętrznego serwera płytek),
 // filtruje ramki, przepuszcza je przez detektor ruchu i detektor obecności, a co TICK_MS rozsyła paczkę danych
 // do przeglądarek.
 // Czarna skrzynka: ostatnie JOURNAL_MS (10 min) surowych linii CSI i zdarzeń (kalibracja, punkty, zmiany stanu)
 // można zrzucić do data/dumps (POST /api/dump), żeby odtworzyć problem w `pnpm eval` lub analizie.
-// Uwaga: singleton przeżywa przeładowania w `next dev`, więc zmiany w lib/csi wymagają restartu serwera.
+// Sesja pomiarowa (session.ts, POST /api/session) zapisuje wszystko ciągle do data/sessions, niezależnie od bufora.
+// Detektory, filtr i decyzja pochodzą z createPipeline (pipeline.ts), tak jak w odtwarzaniu (replay.ts).
+// Singleton procesu: lib/csi/server.ts. Uwaga: przeżywa przeładowania w `next dev`, więc zmiany w lib/csi wymagają
+// restartu serwera.
 
 const PORT = process.env.CSI_PORT ?? "/dev/ttyUSB0"
 const BAUD = Number(process.env.CSI_BAUD ?? 921600)
@@ -28,8 +41,6 @@ const FIXED_TX_MAC = process.env.CSI_TX_MAC?.toUpperCase()
 const WS_URL = process.env.CSI_WS_URL
 /** płytka odbierająca ze strumienia (druga kolumna: port lub MAC); bez niej pierwsza, która przyśle CSI */
 const WS_RX = process.env.CSI_WS_RX?.toUpperCase()
-/** Po tylu ms bez ramek od wybranej płytki albo nadajnika (np. zmiana ról na serwerze) wybieramy je od nowa. */
-const RELOCK_MS = 5000
 /**
  * Strumień bez żadnej wiadomości przez tyle ms łączymy od nowa: przez ngrok połączenie potrafi zawisnąć
  * bez zamknięcia. Gdy żadna płytka nie odbiera, serwer nic nie wysyła, więc wtedy po prostu ponawiamy co 15 s.
@@ -40,9 +51,6 @@ const WS_SILENCE_MS = 15_000
  * (bloki ~100 ms, okna 2–6 s), a do przeglądarki wysyłamy co RATE/50 ramkę, bo historia wykresów jest na 50 pkt/s.
  */
 const RATE = Number(process.env.CSI_RATE ?? 50)
-const RATE_SCALE = RATE / 50
-const scaled = (frames: number) => Math.max(1, Math.round(frames * RATE_SCALE))
-const CHART_STEP = scaled(1)
 
 const TICK_MS = 100
 const RECONNECT_MS = 2000
@@ -56,6 +64,13 @@ const STALE_GAP_MS = 10_000
 const JOURNAL_MS = 10 * 60_000
 const DUMP_DIR =
   process.env.CSI_DUMP_DIR ?? path.resolve(process.cwd(), "..", "data", "dumps")
+const SESSION_DIR =
+  process.env.CSI_SESSION_DIR ??
+  path.resolve(process.cwd(), "..", "data", "sessions")
+/** Licznik obcych ramek wycinanych przez firmware odbiornika (csi_component.h), drukowany co ~1 s, gdy rośnie. */
+const FOREIGN_DROPPED = /^CSI_FOREIGN_DROPPED,(\d+)$/
+/** Bez nowej linii licznika przez tyle ms obcych ramek nie ma (firmware milczy przy zerowym przyroście). */
+const FOREIGN_SILENCE_MS = 2500
 
 export type EngineStatus = {
   port: string
@@ -68,6 +83,7 @@ export type EngineStatus = {
   calibration: { phase: "leave" | "measure"; remainingS: number } | null
   /** ostrzeżenie dla użytkownika (zła lub nieaktualna kalibracja) */
   warning: string | null
+  session: SessionStatus
 }
 
 export type Tick = {
@@ -86,11 +102,23 @@ export type Tick = {
     rssi: number | null
     noiseFloor: number | null
     channel: number | null
+    /** ramki zgubione i najdłuższa przerwa w ostatniej sekundzie (zegar ESP, linkstats.ts) */
+    lost: number
+    maxGapMs: number
+    /** obce ramki wycięte przez firmware odbiornika: łącznie (sklejone po restartach) i na sekundę */
+    foreignDropped: number
+    foreignDroppedRate: number
+  }
+  /** decyzja systemu (decision.ts): ruch albo obecność utrzymane przez confirmS */
+  decision: {
+    state: DecisionState
+    reason: DecisionReason | null
+    armed: boolean
   }
   motion: {
     score: number | null
     alarm: boolean
-    channels: { amp: number | null; rssi: number | null }
+    channels: { amp: number | null; rssi: number | null; phase: number | null }
   }
   presence: {
     score: number | null
@@ -113,9 +141,17 @@ export type Tick = {
       y: number
       confidence: number
       heatmap: number[]
+      /** masa rozkładu bliżej nadajnika / w połowie / bliżej odbiornika */
+      ends: { tx: number; mid: number; rx: number }
+      /** model nie wie, przy której płytce (po której stronie linii) jest obiekt */
+      ambiguous: Ambiguity
     } | null
     /** błąd przewidywania kolejnych punktów przed ich nauczeniem (w odległościach nadajnik–odbiornik) */
     curve: number[]
+    /** trwająca nauka mapy: numer punktu (od 1), opis miejsca i wskazówka, gdzie stanąć */
+    route: { step: number; total: number; label: string; hint: string } | null
+    /** wyniki ostatniej (lub trwającej) trasy */
+    routeResults: RouteResult[]
     anchors: { id: number; x: number; y: number }[]
     learning: {
       x: number
@@ -124,6 +160,8 @@ export type Tick = {
       remainingS: number
     } | null
   }
+  /** tempo zmian CSI: widmo zmian w czasie, rodzaj ruchu i źródła okresowe (lib/csi/activity.ts) */
+  activity: ActivitySnapshot
   /** znormalizowane amplitudy ramek odebranych od ostatniego ticku */
   frames: number[][]
   /** wynik ruchu i obecności dla tych samych ramek */
@@ -132,9 +170,27 @@ export type Tick = {
   baseline: number[] | null
 }
 
+/** Punkt trasy nauki mapy: gdzie model widział osobę, zanim poznał to miejsce. */
+export type RouteResult = {
+  label: string
+  /** opis przewidywania sprzed nauki; null = punkt pominięty (za mało ramek w fazie stania) */
+  seen: string | null
+  /** ten sam odcinek łącza (nadajnik / środek / odbiornik) i ta sama strona linii, bez niejednoznaczności */
+  ok: boolean
+  /** model znał już to miejsce (powtórzona trasa), więc przewidywanie jest prawdziwym testem */
+  known: boolean
+}
+
 type Listener = (tick: Tick) => void
 
-class CsiEngine {
+export type EngineOptions = {
+  /** false: bez portu i timera (sesja syntetyczna, testy); linie i ticki podaje wywołujący */
+  connect?: boolean
+  /** zegar detektorów; domyślnie Date.now */
+  clock?: () => number
+}
+
+export class CsiEngine {
   private port: SerialPort | null = null
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private listeners = new Set<Listener>()
@@ -149,16 +205,9 @@ class CsiEngine {
   private chartCounter = 0
 
   // Wszystkie typy ramek naszego nadajnika: detektory same rozdzielają profile typów.
-  private filter = this.newFilter()
-  private motion = new MotionDetector({
-    calibrationMs: CALIBRATION_MS,
-    blockFrames: scaled(5),
-    typeMeanFrames: scaled(500),
-  })
-  private presence = new PresenceDetector({
-    blockFrames: scaled(5),
-    adaptFrames: scaled(1500),
-  })
+  private pipe = createPipeline({ rate: RATE, txMac: FIXED_TX_MAC })
+  /** do przeglądarki co RATE/50 ramkę, bo historia wykresów jest na 50 pkt/s */
+  private chartStep = this.pipe.scaled(1)
   private last: CsiFrame | null = null
   private pendingFrames: number[][] = []
   private pendingScores: number[] = []
@@ -178,11 +227,129 @@ class CsiEngine {
   private calibrationUntil = 0
   private stale: string | null = null
   private lastEsp: number | null = null
-  private lastFrameAt = 0
+  private session: SessionRecorder | null = null
+  private sessionStopping = false
+  /** alert pociągu: decyzja alarmuje tylko uzbrojona (w prototypie stale włączony, przełączany przyciskiem) */
+  private armed = true
+  private lastDecision: DecisionState = "BLIND"
+  /** licznik CSI_FOREIGN_DROPPED: ostatnia surowa wartość, suma sklejona po restartach i przyrost na sekundę */
+  private foreignRaw: { t: number; v: number } | null = null
+  private foreignDropped = 0
+  private foreignDroppedRate = 0
+  /** ostatnie linie konfiguracji z firmware (do meta.json sesji) */
+  private configLines: Record<string, string> = {}
+  private readonly clock: () => number
+  /** trasa nauki mapy: następny punkt, bieżący punkt i liczba punktów przed nim */
+  private route: {
+    next: number
+    current: number | null
+    learnedBefore: number
+    /** po tym czasie punkt bez odcisku (np. brak ramek w fazie stania) jest pomijany */
+    deadline: number
+    results: RouteResult[]
+  } | null = null
+  private routeResults: RouteResult[] = []
+  /** ile nauczonych punktów trafiło już do czarnej skrzynki */
+  private learnedLogged = 0
 
-  constructor() {
+  constructor(options: EngineOptions = {}) {
+    this.clock = options.clock ?? Date.now
+    if (options.connect === false) return
     this.connect()
     setInterval(() => this.flush(), TICK_MS)
+  }
+
+  private get filter() {
+    return this.pipe.filter
+  }
+
+  private get motion() {
+    return this.pipe.motion
+  }
+
+  private get presence() {
+    return this.pipe.presence
+  }
+
+  private get lastFrameAt() {
+    return this.pipe.lastFrameAt
+  }
+
+  /** Start sesji pomiarowej; kalibrację trzeba zrobić już w sesji, żeby odtworzenie dało ten sam wynik. */
+  startSession(opts: {
+    exp: string
+    label: string
+    meta?: Record<string, unknown>
+  }): string | null {
+    if (this.session || this.sessionStopping) return "Sesja już trwa."
+    const now = this.clock()
+    this.session = new SessionRecorder(SESSION_DIR, {
+      exp: opts.exp,
+      label: opts.label,
+      now,
+      meta: {
+        ...this.describe(),
+        calibrated_at_start: this.pipe.calibrated,
+        user: opts.meta ?? {},
+      },
+    })
+    this.log("session_start", { id: this.session.id, armed: this.armed }, now)
+    return null
+  }
+
+  async stopSession() {
+    const s = this.session
+    if (!s) return null
+    this.log("session_stop", {}, this.clock())
+    s.updateMeta(this.describe())
+    this.session = null
+    this.sessionStopping = true
+    try {
+      return await s.stop(this.clock())
+    } finally {
+      this.sessionStopping = false
+    }
+  }
+
+  sessionStatus(): SessionStatus {
+    return (
+      this.session?.status(this.clock()) ?? {
+        active: false,
+        id: null,
+        dir: null,
+        bytes: 0,
+        startedAtMs: null,
+        elapsedS: 0,
+      }
+    )
+  }
+
+  /** Etykieta z UI albo z runnera; trafia do events.csv i czarnej skrzynki. */
+  label(type: string, data: Record<string, unknown>) {
+    const now = this.clock()
+    const esp = this.last?.localTimestamp ?? null
+    if (type === "arm" || type === "disarm") this.armed = type === "arm"
+    this.log(type, data, now)
+    return { host_ms: now, esp_us: esp }
+  }
+
+  /** Wynik skanu kanałów do katalogu sesji; null bez sesji. */
+  saveScan(text: string, note?: string) {
+    return this.session?.saveScan(text, this.clock(), note) ?? null
+  }
+
+  /** Konfiguracja potoku, progi i linie konfiguracji firmware (meta.json). */
+  private describe() {
+    return {
+      pipeline: this.pipe.describe(),
+      csi_rate: RATE,
+      csi_tx_mac: FIXED_TX_MAC ?? null,
+      channel: this.last?.channel ?? null,
+      source: WS_URL ? "websocket" : PORT,
+      firmware_config: this.configLines,
+      tick_ms: TICK_MS,
+      calibration_delay_ms: CALIBRATION_DELAY_MS,
+    }
   }
 
   subscribe(fn: Listener) {
@@ -196,10 +363,12 @@ class CsiEngine {
    * (zrzut 2026-12-01: obecność ani razu nie włączyła się mimo ruchu w strefie).
    */
   calibrate(): string | null {
-    const now = Date.now()
+    const now = this.clock()
     if (now - this.lastFrameAt > 2000)
       return "Brak ramek od nadajnika: kalibracja nie ma z czego liczyć."
     if (this.calibrationStatus(now)) return "Kalibracja już trwa."
+    if (this.route)
+      return "Trwa nauka mapy: przerwij ją albo poczekaj do końca."
     if (this.presence.learningStatus(now))
       return "Trwa uczenie punktu: poczekaj, aż się skończy."
     this.log("calibration_requested")
@@ -208,27 +377,101 @@ class CsiEngine {
   }
 
   private startCalibration(now: number) {
-    this.log("calibration", { ms: CALIBRATION_MS })
+    // ten sam `now` w zdarzeniu i w detektorach: replay.ts kalibruje w chwili zdarzenia
+    this.log("calibration", { ms: CALIBRATION_MS }, now)
     this.calibrationStartsAt = null
     this.calibrationUntil = now + CALIBRATION_MS
     this.stale = null
-    this.motion.calibrate(now, CALIBRATION_MS)
-    this.presence.calibrate(now, CALIBRATION_MS)
+    this.pipe.calibrate(now, CALIBRATION_MS)
   }
 
   /** Uczy odcisk punktu mapy (x, y w 0..1): czas na dojście, potem pomiar w bezruchu. */
   learnAnchor(x: number, y: number): string | null {
-    if (this.calibrationStatus(Date.now()))
+    const now = this.clock()
+    if (this.calibrationStatus(now))
       return "Trwa kalibracja: punkt można nauczyć po jej zakończeniu."
-    if (Date.now() - this.lastFrameAt > 2000) return "Brak ramek od nadajnika."
-    this.log("learn", { x, y })
-    this.presence.learn(Date.now(), x, y)
+    if (now - this.lastFrameAt > 2000) return "Brak ramek od nadajnika."
+    if (this.route)
+      return "Trwa nauka mapy: przerwij ją albo poczekaj do końca."
+    this.log("learn", { x, y }, now)
+    this.presence.learn(now, x, y)
     return null
   }
 
   clearAnchors() {
     this.log("clear_anchors")
+    this.stopRoute()
     this.presence.clearAnchors()
+    this.routeResults = []
+    this.learnedLogged = 0
+  }
+
+  /** Nauka mapy po trasie ROUTE (oba końce łącza, środek, obie strony): punkt po punkcie jak przy kliknięciu. */
+  startRoute(): string | null {
+    const now = this.clock()
+    if (!this.presence.calibrated) return "Najpierw skalibruj pustą strefę."
+    if (this.calibrationStatus(now)) return "Trwa kalibracja."
+    if (now - this.lastFrameAt > 2000) return "Brak ramek od nadajnika."
+    if (this.route) return "Nauka mapy już trwa."
+    if (this.presence.learningStatus(now))
+      return "Trwa uczenie punktu: poczekaj, aż się skończy."
+    this.route = {
+      next: 0,
+      current: null,
+      learnedBefore: 0,
+      deadline: 0,
+      results: [],
+    }
+    this.routeResults = []
+    this.log("route_start", { points: ROUTE.length })
+    return null
+  }
+
+  stopRoute() {
+    if (!this.route) return
+    this.log("route_stop", { done: this.route.results.length })
+    this.route = null
+    this.presence.cancelLearning()
+  }
+
+  /** Po zakończeniu punktu trasy zapisuje wynik i zaczyna następny. */
+  private advanceRoute(now: number) {
+    const r = this.route
+    if (!r) return
+    if (this.presence.learningStatus(now)) {
+      if (now < r.deadline) return
+      this.presence.cancelLearning()
+    }
+    const learned = this.presence.learnedPoints()
+    if (r.current !== null) {
+      const fresh =
+        learned.length > r.learnedBefore ? learned[learned.length - 1] : null
+      r.results.push(
+        routeResult(ROUTE[r.current], fresh, learned.slice(0, r.learnedBefore))
+      )
+      this.routeResults = [...r.results]
+      r.current = null
+    }
+    if (r.next >= ROUTE.length) {
+      this.log("route_done", { results: r.results })
+      this.route = null
+      return
+    }
+    const point = ROUTE[r.next]
+    r.learnedBefore = learned.length
+    r.deadline =
+      now +
+      this.presence.options.learnGoMs +
+      this.presence.options.learnHoldMs +
+      3000
+    r.current = r.next++
+    this.log("learn", {
+      x: point.x,
+      y: point.y,
+      route: r.current + 1,
+      label: point.label,
+    })
+    this.presence.learn(now, point.x, point.y)
   }
 
   /** Zapisuje czarną skrzynkę do pliku; zwraca ścieżkę względem katalogu repozytorium. */
@@ -242,23 +485,21 @@ class CsiEngine {
     return path.relative(path.resolve(process.cwd(), ".."), file)
   }
 
-  /** Zdarzenie w czarnej skrzynce; `esp` pozwala dopasować je do znaczników czasu ramek CSI. */
-  private log(event: string, data: Record<string, unknown> = {}) {
-    const t = Date.now()
+  /**
+   * Zdarzenie w czarnej skrzynce i w sesji (events.csv, znacznik w csi.log);
+   * `esp` pozwala dopasować je do znaczników czasu ramek CSI.
+   */
+  private log(
+    event: string,
+    data: Record<string, unknown> = {},
+    t = this.clock()
+  ) {
     const esp = this.last?.localTimestamp ?? null
     this.journal.push({
       t,
       text: `#EVENT ${JSON.stringify({ t, esp, event, ...data })}`,
     })
-  }
-
-  /** Filtr ramek; odstęp ponowień mniejszy niż połowa okresu nadawania (przy 200 pkt/s ramki są co 5 ms). */
-  private newFilter() {
-    return new FrameFilter(
-      FIXED_TX_MAC,
-      true,
-      Math.min(RETRY_GAP_US, 300_000 / RATE)
-    )
+    this.session?.event(t, esp, event, data)
   }
 
   private connect() {
@@ -286,20 +527,25 @@ class CsiEngine {
   private connectWs(url: string) {
     const ws = new WebSocket(url)
     this.ws = ws
+    // od tej chwili liczy się też czas łączenia (watchdog ciszy w flush)
+    this.wsMessageAt = this.clock()
     ws.onopen = () => {
       if (this.ws !== ws) return
-      this.wsMessageAt = Date.now()
+      this.wsMessageAt = this.clock()
       this.status.connected = true
       this.status.error = null
     }
     ws.onmessage = (e) => {
       if (this.ws !== ws) return
-      this.wsMessageAt = Date.now()
+      this.wsMessageAt = this.clock()
       for (const line of String(e.data).split("\n"))
         this.onStreamLine(line.trim())
     }
     ws.onclose = (e) =>
       this.ws === ws && this.retry(`WebSocket zamknięty (kod ${e.code})`)
+    // Nieudany handshake (np. zła odpowiedź serwera) daje w Node tylko „error”, bez „close” (2026-12-01):
+    // bez tej obsługi silnik czekał w nieskończoność na połączenie, które nigdy nie powstało.
+    ws.onerror = () => this.ws === ws && this.retry("błąd połączenia WebSocket")
   }
 
   /**
@@ -312,9 +558,10 @@ class CsiEngine {
     if (a < 0 || b < 0) return
     const rx = line.slice(a + 1, b).toUpperCase()
     const rest = line.slice(b + 1)
-    const now = Date.now()
+    const now = this.clock()
     if (!rest.startsWith("CSI_DATA")) {
       this.journal.push({ t: now, text: `#LOG ${line}` })
+      this.session?.line(now, `#LOG ${line}`)
       return
     }
     if (this.wsRx !== rx) {
@@ -325,7 +572,7 @@ class CsiEngine {
         this.stale = `Zmiana płytki odbierającej na ${rx}`
       this.wsRx = rx
       this.lastEsp = null
-      if (!FIXED_TX_MAC) this.filter = this.newFilter()
+      if (!FIXED_TX_MAC) this.pipe.resetFilter()
     }
     this.wsRxAt = now
     this.onLine(rest)
@@ -348,9 +595,21 @@ class CsiEngine {
     }, RECONNECT_MS)
   }
 
-  private onLine(line: string) {
-    const now = Date.now()
+  /**
+   * Linia z portu odbiornika. Publiczna dla sesji syntetycznych (`connect: false`). `now` to jedyny odczyt zegara
+   * dla tej linii: ta sama wartość trafia do csi.log sesji, do filtra i do detektorów.
+   */
+  onLine(line: string, now = this.clock()) {
     if (!line) return
+    this.session?.line(now, line)
+    const dropped = FOREIGN_DROPPED.exec(line)
+    if (dropped) {
+      this.onForeignDropped(Number(dropped[1]), now)
+      this.journal.push({ t: now, text: `#LOG ${line}` })
+      return
+    }
+    if (line.startsWith("AP_CONFIG,") || line.startsWith("STA_CONFIG,"))
+      this.configLines[line.slice(0, line.indexOf(","))] = line
     const frame = parseCsiLine(line)
     if (!frame) {
       // Linia CSI, która nie przeszła walidacji (uszkodzona/sklejona), albo komunikat odbiornika
@@ -365,32 +624,20 @@ class CsiEngine {
     }
     this.journal.push({ t: now, text: line })
 
-    // Nadajnik zablokowany przez filtr przestał nadawać, a nadaje inny (np. zmiana ról): blokujemy się od nowa.
-    if (
-      !FIXED_TX_MAC &&
-      this.filter.txMac &&
-      frame.mac !== this.filter.txMac &&
-      now - this.lastFrameAt > RELOCK_MS
-    ) {
-      this.log("tx_relock", { from: this.filter.txMac })
-      this.filter = this.newFilter()
-    }
-    const verdict = this.filter.classify(frame, now)
+    const { verdict, norm, relockedFrom } = this.pipe.push(frame, now)
+    if (relockedFrom) this.log("tx_relock", { from: relockedFrom }, now)
     if (verdict === "retry") this.retryTimes.push(now)
     if (verdict === "foreign") {
       this.foreignTimes.push(now)
       this.foreignTotal++
     }
-    if (verdict !== "accepted") return
-    this.checkReceiverRestart(frame.localTimestamp)
-    this.lastFrameAt = now
+    if (verdict !== "accepted" || !norm) return
+    this.checkReceiverRestart(frame.localTimestamp, now)
 
     this.ownTimes.push(now)
     this.ownTypes.push({ t: now, type: frameType(frame) })
     this.last = frame
-    const norm = this.motion.push(frame, now)
-    this.presence.push(frame, now)
-    if (this.chartCounter++ % CHART_STEP === 0) {
+    if (this.chartCounter++ % this.chartStep === 0) {
       this.pendingFrames.push(Array.from(norm, round3))
       this.pendingScores.push(
         round3(this.motion.score ?? this.motion.channels.amp.value)
@@ -399,23 +646,42 @@ class CsiEngine {
     }
     if (this.presence.present !== this.wasPresent) {
       this.wasPresent = this.presence.present
-      this.log(this.wasPresent ? "presence_on" : "presence_off", {
-        channels: this.presence.channels,
-      })
+      this.log(
+        this.wasPresent ? "presence_on" : "presence_off",
+        { channels: this.presence.channels },
+        now
+      )
     }
     if (this.motion.alarm !== this.wasAlarm) {
       this.wasAlarm = this.motion.alarm
-      this.log(this.wasAlarm ? "motion_on" : "motion_off")
+      this.log(this.wasAlarm ? "motion_on" : "motion_off", {}, now)
     }
   }
 
+  /**
+   * Licznik obcych ramek z firmware: wartość skumulowana od startu odbiornika. Cofnięcie = restart odbiornika,
+   * więc sumę sklejamy (przyrost liczony od zera).
+   */
+  private onForeignDropped(v: number, now: number) {
+    const prev = this.foreignRaw
+    const delta = prev && v >= prev.v ? v - prev.v : v
+    if (prev && v < prev.v)
+      this.log("receiver_restart", { source: "foreign_counter" }, now)
+    this.foreignDropped += prev ? delta : 0
+    this.foreignDroppedRate =
+      prev && now > prev.t && now - prev.t < 5000
+        ? (1000 * delta) / (now - prev.t)
+        : 0
+    this.foreignRaw = { t: now, v }
+  }
+
   /** Zegar odbiornika (µs od startu) cofnięty = odbiornik się zrestartował; przekręcenie licznika 2^32 to nie restart. */
-  private checkReceiverRestart(esp: number) {
+  private checkReceiverRestart(esp: number, now: number) {
     const prev = this.lastEsp
     this.lastEsp = esp
     if (prev === null || esp + 1_000_000 > prev) return
     if (prev > 2 ** 32 - 10_000_000 && esp < 10_000_000) return
-    this.log("receiver_restart")
+    this.log("receiver_restart", {}, now)
     if (this.motion.calibrated) this.stale = "Odbiornik się zrestartował"
   }
 
@@ -457,12 +723,10 @@ class CsiEngine {
     return null
   }
 
-  private flush() {
-    const now = Date.now()
-    if (
-      this.ws?.readyState === WebSocket.OPEN &&
-      now - this.wsMessageAt > WS_SILENCE_MS
-    )
+  /** Tick silnika (co TICK_MS). Publiczny dla sesji syntetycznych (`connect: false`). */
+  flush(now = this.clock()) {
+    // także połączenie, które utknęło przy łączeniu
+    if (this.ws && now - this.wsMessageAt > WS_SILENCE_MS)
       this.retry(`strumień milczy ${WS_SILENCE_MS / 1000} s, łączę ponownie`)
     if (this.calibrationStartsAt !== null && now >= this.calibrationStartsAt)
       this.startCalibration(now)
@@ -473,7 +737,7 @@ class CsiEngine {
       (this.motion.calibrating || this.presence.calibrating)
     ) {
       this.calibrationUntil = 0
-      this.log("calibration_timeout")
+      this.log("calibration_timeout", {}, now)
       this.stale = "Kalibracja nie dostała danych od nadajnika"
     }
     if (
@@ -482,7 +746,7 @@ class CsiEngine {
       this.lastFrameAt &&
       now - this.lastFrameAt > STALE_GAP_MS
     ) {
-      this.log("data_gap")
+      this.log("data_gap", {}, now)
       this.stale = "Przerwa w danych od nadajnika"
     }
     // jedno cięcie na tick zamiast shift() na linię (przy 200 linii/s dziennik ma ~120 tys. wpisów)
@@ -503,13 +767,54 @@ class CsiEngine {
     const p = this.presence
     const calibrating = m.calibrating || p.calibrating
     if (this.wasCalibrating && !calibrating) {
-      this.log("calibration_done", {
-        burst: m.calibrationBurst,
-        slowRatio: p.calibrationMotion,
-      })
+      this.log(
+        "calibration_done",
+        { burst: m.calibrationBurst, slowRatio: p.calibrationMotion },
+        now
+      )
+      this.session?.updateMeta(this.describe())
     }
     this.wasCalibrating = calibrating
+    // Decyzja w chwili znacznika #TICK w csi.log: replay.ts decyduje dokładnie w tych samych miejscach strumienia.
+    this.session?.line(now, TICK_MARK)
+    const decision = this.pipe.decide(now, this.armed)
+    if (decision.decision !== this.lastDecision) {
+      this.log(
+        "decision",
+        {
+          from: this.lastDecision,
+          to: decision.decision,
+          reason: decision.reason,
+        },
+        now
+      )
+      this.lastDecision = decision.decision
+    }
+    const link = this.pipe.link.window(now)
+    if (this.foreignRaw && now - this.foreignRaw.t > FOREIGN_SILENCE_MS)
+      this.foreignDroppedRate = 0
+    // Nowe punkty do czarnej skrzynki razem z przewidywaniem sprzed nauki (etykiety do analizy offline).
+    const learned = p.learnedPoints()
+    for (; this.learnedLogged < learned.length; this.learnedLogged++) {
+      const l = learned[this.learnedLogged]
+      this.log(
+        "learned",
+        {
+          x: l.x,
+          y: l.y,
+          predicted: { x: l.predicted.x, y: l.predicted.y },
+          ambiguous: l.predicted.ambiguous,
+          error: l.error,
+          anchorsBefore: l.anchorsBefore,
+        },
+        now
+      )
+    }
+    this.advanceRoute(now)
     const learning = p.learningStatus(now)
+    const routePoint = this.route
+      ? Math.min(this.route.current ?? this.route.next, ROUTE.length - 1)
+      : null
     const tick: Tick = {
       status: {
         port: WS_URL
@@ -521,6 +826,7 @@ class CsiEngine {
         calibrated: m.calibrated && p.calibrated,
         calibration: this.calibrationStatus(now),
         warning: this.warning(),
+        session: this.sessionStatus(),
       },
       stats: {
         rate: this.ownTimes.length,
@@ -533,6 +839,15 @@ class CsiEngine {
         rssi: this.last?.rssi ?? null,
         noiseFloor: this.last?.noiseFloor ?? null,
         channel: this.last?.channel ?? null,
+        lost: link.lost,
+        maxGapMs: link.maxGapMs,
+        foreignDropped: this.foreignDropped,
+        foreignDroppedRate: Math.round(this.foreignDroppedRate),
+      },
+      decision: {
+        state: decision.decision,
+        reason: decision.reason,
+        armed: this.armed,
       },
       motion: {
         score: roundOrNull(m.score),
@@ -540,6 +855,9 @@ class CsiEngine {
         channels: {
           amp: roundOrNull(m.channelScore("amp")),
           rssi: m.options.useRssi ? roundOrNull(m.channelScore("rssi")) : null,
+          phase: m.options.usePhase
+            ? roundOrNull(m.channelScore("phase"))
+            : null,
         },
       },
       presence: {
@@ -554,6 +872,16 @@ class CsiEngine {
         },
         estimate: toEstimate(p.estimate()),
         curve: p.learningCurve().map(round3),
+        route:
+          routePoint === null
+            ? null
+            : {
+                step: routePoint + 1,
+                total: ROUTE.length,
+                label: ROUTE[routePoint].label,
+                hint: ROUTE[routePoint].hint,
+              },
+        routeResults: this.routeResults,
         anchors: p.anchorList(),
         learning: learning && {
           x: learning.x,
@@ -562,11 +890,38 @@ class CsiEngine {
           remainingS: Math.ceil(learning.remainingMs / 1000),
         },
       },
+      activity: this.pipe.activity.snapshot(this.last?.channel ?? null),
       frames: this.pendingFrames,
       scores: this.pendingScores,
       presenceScores: this.pendingPresence,
       baseline: m.baseline ? Array.from(m.baseline, round3) : null,
     }
+    this.session?.tick({
+      host_ms: now,
+      esp_us: this.last?.localTimestamp ?? null,
+      decision: decision.decision,
+      reason: decision.reason,
+      armed: this.armed,
+      motion_alarm: m.alarm,
+      motion_score: m.score,
+      presence_score: p.score,
+      ch_shape: p.channels.shape,
+      ch_rssi: p.channels.rssi,
+      ch_micro: p.channels.micro,
+      // procenty z kalibracji (Z7) jeszcze nie są liczone: puste, nie zgadujemy
+      anomaly: null,
+      p_present: null,
+      p_moving: null,
+      model_id: null,
+      rate: link.rate,
+      lost: link.lost,
+      max_gap_ms: link.maxGapMs,
+      retry: this.retryTimes.length,
+      rejected: this.rejectedTimes.length,
+      foreign_dropped: this.foreignDropped,
+      rssi: this.last?.rssi ?? null,
+      noise: this.last?.noiseFloor ?? null,
+    })
     this.pendingFrames = []
     this.pendingScores = []
     this.pendingPresence = []
@@ -582,6 +937,52 @@ function toEstimate(e: Localization | null): Tick["presence"]["estimate"] {
     y: e.y,
     confidence: round3(e.confidence),
     heatmap: Array.from(e.probs, (v) => Math.round((100 * v) / max) / 100),
+    ends: {
+      tx: round3(e.ends.tx),
+      mid: round3(e.ends.mid),
+      rx: round3(e.ends.rx),
+    },
+    ambiguous: e.ambiguous,
+  }
+}
+
+/** Odcinek łącza i strona linii punktu: do porównania przewidywania z miejscem z trasy. */
+function region(p: { x: number; y: number }) {
+  const { along, across } = linkCoords(p.x, p.y)
+  return {
+    along: along < END_ALONG ? "tx" : along > 1 - END_ALONG ? "rx" : "mid",
+    across:
+      across <= -SIDE_ACROSS
+        ? "left"
+        : across >= SIDE_ACROSS
+          ? "right"
+          : "line",
+  }
+}
+
+function routeResult(
+  point: (typeof ROUTE)[number],
+  fresh: LearnedPoint | null,
+  before: readonly LearnedPoint[]
+): RouteResult {
+  // „znane”: model miał już punkt w tym miejscu (np. z poprzedniej trasy)
+  const known = before.some(
+    (l) => Math.hypot(l.x - point.x, l.y - point.y) < 0.05
+  )
+  if (!fresh) return { label: point.label, seen: null, ok: false, known }
+  const want = region(point)
+  const got = region(fresh.predicted)
+  const { ambiguous } = fresh.predicted
+  const ok =
+    want.along === got.along &&
+    want.across === got.across &&
+    !(ambiguous.ends && got.along !== "mid") &&
+    !(ambiguous.sides && got.across !== "line")
+  return {
+    label: point.label,
+    seen: describePosition(fresh.predicted, ambiguous),
+    ok,
+    known,
   }
 }
 
@@ -592,6 +993,3 @@ function round3(x: number) {
 function roundOrNull(x: number | null) {
   return x === null ? null : round3(x)
 }
-
-const globalForCsi = globalThis as unknown as { csiEngine?: CsiEngine }
-export const csiEngine = (globalForCsi.csiEngine ??= new CsiEngine())

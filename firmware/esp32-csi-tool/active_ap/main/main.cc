@@ -171,9 +171,10 @@ void config_print() {
 
 // MACs of the transmitter boards (active_sta). Frames from other MACs are counted, not printed.
 // An empty list disables the filter (e.g. when swapping a transmitter board).
+// Only transmitter A: board C (48:9D:31:2F:BC:C8) is the interference generator in EXP-02, so it must stay off
+// this list. Its frames are then dropped here and counted in CSI_FOREIGN_DROPPED (interference dose).
 static const uint8_t CSI_TX_MACS[][6] = {
-    {0x1C, 0x8F, 0x57, 0x3B, 0x5F, 0xB8},  // nadajnik 1
-    {0x48, 0x9D, 0x31, 0x2F, 0xBC, 0xC8},  // nadajnik 2 (trzecia płytka)
+    {0x1C, 0x8F, 0x57, 0x3B, 0x5F, 0xB8},  // nadajnik A
 };
 
 extern "C" void app_main() {

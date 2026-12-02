@@ -5,7 +5,7 @@
 //
 // Plik: zrzut czarnej skrzynki z działającego dashboardu (POST /api/dump -> data/dumps/*.log)
 // albo surowy zrzut z portu (przy zatrzymanym dashboardzie). Linie inne niż CSI_DATA są pomijane.
-// Zapis traktujemy jak pustą strefę: pierwsze 10 s to kalibracja, reszta służy do liczenia fałszywych alarmów
+// Zapis traktujemy jak pustą strefę: pierwsze CALIBRATION_MS (lib/csi/timing.ts, jak na żywo) to kalibracja, reszta służy do liczenia fałszywych alarmów
 // (np. nagranie z zakłóceniami: obce ESP32 na kanale, ruch sieciowy, ludzie w tle).
 
 import { readFileSync } from "node:fs"
@@ -20,8 +20,7 @@ import { FrameFilter } from "../lib/csi/filter"
 import { median, quantile } from "../lib/csi/math"
 import { frameType, parseCsiLine, type CsiFrame } from "../lib/csi/parse"
 import { PresenceDetector } from "../lib/csi/presence"
-
-const CALIBRATION_MS = 10_000
+import { CALIBRATION_MS } from "../lib/csi/timing"
 
 const VARIANTS: {
   name: string

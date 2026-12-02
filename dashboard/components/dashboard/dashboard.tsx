@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
 import {
   ActivityIcon,
   PersonStandingIcon,
@@ -11,6 +12,7 @@ import {
 } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
+import { buttonVariants } from "@/components/ui/button"
 import {
   Card,
   CardContent,
@@ -18,12 +20,14 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import { ActivityCard } from "@/components/dashboard/activity"
 import { ScoreChart, Spectrum, Waterfall } from "@/components/dashboard/charts"
 import { FresnelTable } from "@/components/dashboard/fresnel"
 import {
   CalibrateButton,
   CalibrationBanner,
 } from "@/components/dashboard/calibration"
+import { SessionPanel } from "@/components/dashboard/session"
 import { ZoneMap } from "@/components/dashboard/zone-map"
 import { useCsiStream } from "@/hooks/use-csi-stream"
 import { cn } from "@/lib/utils"
@@ -74,10 +78,18 @@ export function Dashboard() {
             {connected ? "połączono" : (status?.error ?? "brak połączenia")}
           </Badge>
           <CalibrateButton status={status} connected={connected && !noData} />
+          <Link
+            href="/3d"
+            className={buttonVariants({ size: "sm", variant: "ghost" })}
+          >
+            Widok 3D
+          </Link>
         </div>
       </header>
 
       <CalibrationBanner status={status} connected={connected} />
+
+      <SessionPanel tick={tick} />
 
       <section className="grid gap-4 sm:grid-cols-2 md:grid-cols-4">
         <Card
@@ -103,7 +115,8 @@ export function Dashboard() {
             wynik {motion?.score?.toFixed(2) ?? "—"} / próg 1.00
             <br />
             kształt {motion?.channels.amp?.toFixed(2) ?? "—"} · moc{" "}
-            {motion?.channels.rssi?.toFixed(2) ?? "—"}
+            {motion?.channels.rssi?.toFixed(2) ?? "—"} · faza{" "}
+            {motion?.channels.phase?.toFixed(2) ?? "—"}
           </CardContent>
         </Card>
         <Card
@@ -135,7 +148,10 @@ export function Dashboard() {
             presence?.estimate &&
             presence.estimate.confidence >= MIN_CONFIDENCE ? (
               <>
-                {describePosition(presence.estimate)}
+                {describePosition(
+                  presence.estimate,
+                  presence.estimate.ambiguous
+                )}
                 <br />
               </>
             ) : null}
@@ -162,8 +178,10 @@ export function Dashboard() {
         <Stat
           icon={<ActivityIcon />}
           label="Odrzucone ramki"
-          value={stats ? `${stats.foreignRate}` : "—"}
-          unit={`obce/s · uszkodzone ${stats?.rejectedRate ?? 0}/s · ponowienia ${stats?.retryRate ?? 0}/s`}
+          value={
+            stats ? `${stats.foreignRate + stats.foreignDroppedRate}` : "—"
+          }
+          unit={`obce/s (firmware ${stats?.foreignDroppedRate ?? 0}) · uszkodzone ${stats?.rejectedRate ?? 0}/s · ponowienia ${stats?.retryRate ?? 0}/s · straty ${stats?.lost ?? 0}/s`}
         />
       </section>
 
@@ -215,6 +233,13 @@ export function Dashboard() {
           busy={!!status?.calibrating || noData}
         />
       </section>
+
+      <ActivityCard
+        activity={tick?.activity}
+        alarm={alarm}
+        calibrated={calibrated && !status?.calibration}
+        noData={noData}
+      />
 
       <FresnelTable channel={stats?.channel ?? null} />
 

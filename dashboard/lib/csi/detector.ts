@@ -16,7 +16,10 @@ import { frameType, SUBCARRIER_COUNT, type CsiFrame } from "./parse"
 //      (jedna poruszająca się ścieżka daje zmianę rzędu ~2), a szum jest niezależny, więc PCA zbiera sygnał z całego pasma,
 // 4. opcjonalnie drugi kanał "rssi": zmienność mocy odbieranej, którą normalizacja z pkt 1 usuwa
 //    (np. ciało blisko anteny nadajnika tłumi sygnał na wszystkich podnośnych naraz),
-// 5. próg z kalibracji pustej strefy, osobno dla każdego kanału; wynik = max(wartość / próg).
+// 5. opcjonalnie trzeci kanał "phase": ten sam potok (odchyłka od średniej typu, bloki, PCA) na oczyszczonej fazie
+//    (CsiFrame.phase, sanitizePhase w parse.ts); offline AUC dojście vs cisza 0,83 i 0,92 wobec 0,68 i 0,76 dla amplitudy
+//    na 2 z 3 nagrań, bez dodatkowych fałszywych alarmów w ciszy (docs/experiments.md, 2026-12-02),
+// 6. próg z kalibracji pustej strefy, osobno dla każdego kanału; wynik = max(wartość / próg).
 
 export type DetectorOptions = {
   /** odejmuj średni profil i RSSI osobno dla każdego typu ramki */
@@ -26,6 +29,8 @@ export type DetectorOptions = {
   reducer: "std" | "pca"
   components: number
   useRssi: boolean
+  /** kanał oczyszczonej fazy (PCA jak dla amplitudy) */
+  usePhase: boolean
   calibrationMs: number
   /** próg = max(mediana + k·MAD, floor·mediana) wartości z kalibracji */
   thresholdMad: number
@@ -44,6 +49,7 @@ export const DEFAULT_OPTIONS: DetectorOptions = {
   reducer: "pca",
   components: 2,
   useRssi: true,
+  usePhase: true,
   calibrationMs: 10_000,
   thresholdMad: 8,
   thresholdFloor: 1.5,
@@ -62,6 +68,7 @@ export const V1_OPTIONS: DetectorOptions = {
   reducer: "std",
   components: 0,
   useRssi: false,
+  usePhase: false,
   calibrationMs: 5_000,
   thresholdMad: 6,
   thresholdFloor: 1.8,
@@ -76,7 +83,7 @@ export const V1_OPTIONS: DetectorOptions = {
  * do 3,3 dB; z progiem 0,3 dB kanał RSSI dawał prawie wszystkie fałszywe alarmy. Próg 2,8 dB: w rundzie 2 nagrania
  * z etykietami 0% alarmu w pustej strefie (było 55%) i 83% wykrytych dojść (było 67%) (badanie 2026-12-01).
  */
-const MIN_THRESHOLD = { amp: 1e-4, rssi: 2.8 }
+const MIN_THRESHOLD = { amp: 1e-4, rssi: 2.8, phase: 1e-4 }
 const ALARM_EXIT_RATIO = 0.8
 /** Przerwa w ramkach dłuższa niż to (np. nadajnik odłączony i przestawiony) zeruje historię detektora. */
 const HISTORY_GAP_MS = 3000
@@ -94,6 +101,7 @@ export class MotionDetector {
   readonly channels: Record<ChannelName, Channel> = {
     amp: { value: 0, threshold: null, calibration: [] },
     rssi: { value: 0, threshold: null, calibration: [] },
+    phase: { value: 0, threshold: null, calibration: [] },
   }
   alarm = false
   /**
@@ -114,6 +122,10 @@ export class MotionDetector {
     string,
     { profile: Float64Array; rssi: number; n: number }
   >()
+  private phaseSum = new Float64Array(SUBCARRIER_COUNT)
+  private phaseBlocks: Float32Array[] = []
+  private phaseEigenvectors: Float64Array[] = []
+  private phaseMeans = new Map<string, { profile: Float64Array; n: number }>()
   private above = 0
   private below = 0
   private lastFrameAt: number | null = null
@@ -178,6 +190,10 @@ export class MotionDetector {
       : [norm, frame.rssi]
     for (let k = 0; k < SUBCARRIER_COUNT; k++) this.blockSum[k] += shape[k]
     this.blockRssi += rssi
+    if (this.options.usePhase) {
+      const dev = this.removePhaseMean(frame)
+      for (let k = 0; k < SUBCARRIER_COUNT; k++) this.phaseSum[k] += dev[k]
+    }
     this.blockCount++
 
     if (this.calibration) {
@@ -193,6 +209,7 @@ export class MotionDetector {
     // Po przerwie w danych stary wynik i alarm nie opisują już kanału.
     this.channels.amp.value = 0
     this.channels.rssi.value = 0
+    this.channels.phase.value = 0
     this.above = 0
     this.below = 0
     this.alarm = false
@@ -202,6 +219,33 @@ export class MotionDetector {
     this.blockSum.fill(0)
     this.blockRssi = 0
     this.blockCount = 0
+    this.phaseMeans.clear()
+    this.phaseBlocks = []
+    this.phaseSum.fill(0)
+  }
+
+  /**
+   * Odchyłka fazy od średniej typu ramki (zawsze z odejmowaniem, bo offset fazy zależy od typu),
+   * zawinięta do (−π, π]; pierwsza ramka typu daje zera.
+   */
+  private removePhaseMean(frame: CsiFrame) {
+    const type = frameType(frame)
+    const dev = new Float64Array(SUBCARRIER_COUNT)
+    const mean = this.phaseMeans.get(type)
+    if (!mean) {
+      this.phaseMeans.set(type, {
+        profile: Float64Array.from(frame.phase),
+        n: 1,
+      })
+      return dev
+    }
+    mean.n = Math.min(mean.n + 1, this.options.typeMeanFrames)
+    for (let k = 0; k < SUBCARRIER_COUNT; k++) {
+      const d = frame.phase[k] - mean.profile[k]
+      dev[k] = Math.atan2(Math.sin(d), Math.cos(d))
+      mean.profile[k] += dev[k] / mean.n
+    }
+    return dev
   }
 
   /** Odchyłka ramki od średniej swojego typu (przed jej aktualizacją); pierwsza ramka typu daje zera. */
@@ -230,7 +274,10 @@ export class MotionDetector {
   }
 
   private activeChannels(): ChannelName[] {
-    return this.options.useRssi ? ["amp", "rssi"] : ["amp"]
+    const names: ChannelName[] = ["amp"]
+    if (this.options.useRssi) names.push("rssi")
+    if (this.options.usePhase) names.push("phase")
+    return names
   }
 
   private closeBlock(now: number) {
@@ -240,9 +287,16 @@ export class MotionDetector {
       block[k] = this.blockSum[k] / this.blockCount
     this.blocks.push(block)
     this.rssiBlocks.push(this.blockRssi / this.blockCount)
+    if (this.options.usePhase) {
+      this.phaseBlocks.push(
+        Float32Array.from(this.phaseSum, (s) => s / this.blockCount)
+      )
+      this.phaseSum.fill(0)
+    }
     if (this.blocks.length > windowBlocks) {
       this.blocks.shift()
       this.rssiBlocks.shift()
+      if (this.options.usePhase) this.phaseBlocks.shift()
     }
     this.blockSum.fill(0)
     this.blockRssi = 0
@@ -258,6 +312,12 @@ export class MotionDetector {
           )
         : meanStd(this.blocks)
     this.channels.rssi.value = std(this.rssiBlocks)
+    if (this.options.usePhase)
+      this.channels.phase.value = principalEnergy(
+        this.phaseBlocks,
+        this.options.components,
+        this.phaseEigenvectors
+      )
 
     const windowFull = this.blocks.length >= windowBlocks
     if (this.calibration) this.updateCalibration(now, windowFull)

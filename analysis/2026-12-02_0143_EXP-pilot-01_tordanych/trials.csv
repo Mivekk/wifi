@@ -1,0 +1,5 @@
+session,trial,trial_type,position,interference,enter_ms,hold_start_ms,exit_ms,detected_enter,detected_hold,first_intrusion_ms,first_reason,latency_s,max_presence_score,max_motion_score,mean_p_present_hold,min_p_present_hold,max_p_moving_enter,false_alarm_count,alarm_before_enter,alarm_s
+2026-12-02_0143_EXP-pilot-01_tordanych,1,stand,P0,,,,,,,,,,,,,,,0,,0
+2026-12-02_0143_EXP-pilot-01_tordanych,2,stand,P1,,1796172294779,1796172299131,1796172325494,1,0,1796172294839,motion,0.060,0.625,1.925,,,,0,0,8.900
+2026-12-02_0143_EXP-pilot-01_tordanych,3,stand,P1,,1796172359753,1796172363410,1796172383434,1,1,1796172360391,motion,0.638,0.852,2.463,,,,0,0,20.600
+2026-12-02_0143_EXP-pilot-01_tordanych,4,stand,P1,,1796172412629,1796172415076,1796172439575,1,1,1796172412779,motion,0.150,0.996,3.110,,,,0,0,26.700

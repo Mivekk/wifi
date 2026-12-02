@@ -486,3 +486,357 @@ Wszystkie trzy pliki ponownie sprawdziłem `--dry-run`: aplikują się czysto. F
   - dashboard przyjął 158 unikalnych ramek/s, pominął 60 ponowień/s, odrzucił 0 linii.
 - **Wniosek:** 200 ramek/s przechodzi przez UART z zapasem. Przy słabym sygnale około jednej czwartej ramek to
   jednak ponowienia, a część się gubi. Przy 50 ramkach/s ponowień było ~9%.
+
+## 2026-12-01 — Mapa strefy: osoba przy nadajniku czy przy odbiorniku?
+- **Obserwacja (użytkownik):** osoba przy nadajniku i osoba przy odbiorniku wyglądają na mapie tak samo
+  (wskaźnik ruchu działa już zadowalająco).
+- **Dlaczego:** jedno łącze jest symetryczne. W wolnej przestrzeni miejsca lustrzane względem środka łącza dają
+  te same długości ścieżek i to samo tłumienie (wzajemność kanału), więc końce może odróżnić tylko otoczenie
+  (ściany, meble, anteny), a to trzeba nauczyć odciskami przy obu płytkach.
+- **Sesja na żywo (płytki naprzeciwko, 5 punktów na linii, krzywa uczenia odczytana z silnika):** zanim model poznał
+  punkt przy odbiorniku, umieścił go przy nadajniku (błąd 0,94 długości łącza), choć znał już punkt w 1/4 łącza
+  od odbiornika. W tym ustawieniu odcisk końca przy odbiorniku przypominał koniec przy nadajniku.
+  Nagrania z tej sesji nie ma (czarna skrzynka trzyma 10 min).
+- **Pomiar na nagraniu z etykietami** (16:19, płytki po przekątnej, 2 rundy × 6 punktów, w tym oba końce;
+  odciski z jednej rundy, test na oknach 3 s z drugiej, oba kierunki):
+  - bez nauczonych punktów rozkład jest symetryczny (28–32% masy przy każdym końcu), średni błąd 0,52 długości łącza
+    (zgadywanie środka mapy: 0,32);
+  - z odciskami z drugiej rundy osoba przy nadajniku wychodzi „bliżej nadajnika” w 26 z 27 okien,
+    a przy odbiorniku „bliżej odbiornika” w 38 z 39; średni błąd 0,33. Pozostałe pomyłki: środek łącza wygląda jak
+    koniec przy nadajniku (runda 2), a lewa i prawa strona są lustrzane;
+  - odległość odcisków (52 podnośne, z-score RMS): ten sam koniec w dwóch rundach 4,3–4,5,
+    nadajnik vs odbiornik 6,4–12,7.
+- **Szum odcisku w modelu:** ten sam punkt w dwóch rundach różni się średnio o 4,9 z² na współczynnik DCT (mediana
+  z 6 punktów), a okna 3 s w jednej wizycie tylko o 0,1–0,5. Model zakładał wariancję 1 (szum okna), więc za bardzo
+  ufał odciskom: przy powrocie w to samo miejsce komórka bez punktów potrafiła wygrać z nauczonym punktem.
+  Teraz 2,5 na wizytę: pewność 46% zamiast 50% przy 54% zamiast 48% trafień w promieniu 0,12. Przegląd 1 / 2,5 / 5
+  i 3–8 współczynników DCT dał różnice w granicach szumu (tylko 12 odcisków), więc bez dalszego strojenia.
+- **Porównane i odrzucone:**
+  - najbliższy odcisk na 52 podnośnych: końce dobrze w 74–78% okien, ale wskazuje tylko miejsca punktów;
+  - faza podnośnych (po usunięciu trendu liniowego): ten sam punkt tylko w 17–20% okien;
+  - RSSI i poziom szumu odbiornika: bez powtarzalnego wzoru przy końcach (np. przy nadajniku −0,2 i −4,5 dB
+    w dwóch rundach).
+- **Zmiany:**
+  1. przycisk „Naucz mapę”: trasa 5 miejsc (przy odbiorniku, na środku, przy nadajniku, z lewej, z prawej),
+     każde 5 s dojścia i 5 s stania, z instrukcją nad mapą. Drugie przejście jest testem: przed nauką każdego miejsca
+     zapisujemy, gdzie model widział osobę, a pod mapą wynik „nadajnik vs odbiornik k/2”;
+  2. uczciwy opis: gdy lustrzany koniec ma ≥ 70% masy końca ze szczytem, mapa pisze „przy jednej z płytek
+     (nie wiadomo której)” i rysuje drugi, przerywany znacznik w lustrzanym miejscu (tak samo lewo/prawo).
+     Wcześniej kropka trafiała na przypadkowy koniec;
+  3. pod mapą masa rozkładu: przy nadajniku / w połowie / przy odbiorniku;
+  4. czarna skrzynka zapisuje zdarzenie `learned` z przewidywaniem sprzed nauki, więc nagranie z trasą ma od razu
+     etykiety do analizy offline.
+- **Przy okazji:** silnik nie łączył się ponownie po nieudanym handshake WebSocket (Node zgłasza wtedy tylko „error”,
+  bez „close”); teraz ponawia też po błędzie i po 15 s utknięcia w łączeniu.
+- **Do sprawdzenia na żywo:** dwie trasy w obecnym ustawieniu i zrzut czarnej skrzynki. Jeśli końce nadal wychodzą
+  „nie wiadomo której”, jedno łącze w tej hali ich nie odróżnia. Wtedy pomóc może tylko fizyka: inne otoczenie
+  przy jednej z płytek (np. przy ścianie lub dużym przedmiocie) albo druga płytka odbierająca ramki tego samego
+  nadajnika z innego miejsca. Osoba przy nadajniku zmienia wtedy oba łącza, a przy odbiorniku tylko jedno.
+
+## 2026-12-02 — Mapa strefy: mniej „teleportacji”, filtr pozycji w czasie
+- **Obserwacja (użytkownik):** kropka na mapie przeskakuje między odległymi miejscami („teleportacja”),
+  także gdy osoba stoi.
+- **Przyczyna:** każde okno 3 s było liczone osobno, a kropka szła za szczytem rozkładu. Jedno łącze daje rozkłady
+  dwugarbne (miejsca lustrzane, podobne odciski), więc szum przerzucał szczyt między garbami.
+- **Pomiar** (nagranie z etykietami 16:19, odciski z jednej rundy, test na staniu w drugiej, oba kierunki;
+  skok = przesunięcie kropki o > 0,15 mapy w 0,1 s, czego człowiek nie zrobi):
+  - bez filtra: 8,6 skoku/min w czasie stania, 11,4/min przy obecności, kropka „wędruje” 0,10 długości łącza/s
+    w czasie stania; średni błąd 0,33, koniec łącza dobrze w 62% okien.
+- **Wybór:** filtr bayesowski na siatce mapy (`dashboard/lib/csi/track.ts`). Co 0,1 s przewidywanie (człowiek
+  przesuwa się o mało: rozmycie gaussowskie, plus 1% szansy na skok w dowolne miejsce) i aktualizacja wiarygodnością
+  okna do potęgi β. Kropka idzie za szczytem w pobliżu poprzedniego miejsca, a do odległego szczytu przeskakuje dopiero,
+  gdy ten ma 2× więcej masy.
+- **Przegląd ustawień** (ta sama miara; wybór na całym nagraniu, bo jest tylko jedno z etykietami):
+
+| Wariant | Błąd średni / mediana | Koniec łącza | Skoki/min stania | Skoki/min obecności |
+|---|---|---|---|---|
+| bez filtra (wcześniej) | 0,33 / 0,08 | 62% | 8,6 | 11,4 |
+| bez filtra, przeskok przy 2× masie | 0,31 / 0,08 | 60% | 2,2 | 4,2 |
+| β = 1/30 (dowody raz na okno) | 0,34–0,41 | 45–63% | 0–2,2 | 3,0–6,2 |
+| β = 1/10, krok 1 komórka | 0,31 / 0,08 | 63% | 0 | 4,6 |
+| β = 1/3, krok 1–2 | 0,30 / 0,08 | 63% | 0–1,1 | 4,3–4,8 |
+| **β = 1/10, krok 2, przeskok przy 2× masie** | **0,29 / 0,06** | **81%** | **0** | **3,1** |
+
+- **Odrzucone:**
+  - zerowanie filtra, gdy obecność gaśnie: więcej skoków w czasie stania (6,5–11,9/min), bo obecność potrafi
+    na chwilę zgasnąć przy stojącej osobie;
+  - β = 1/30 (dowody z okna liczone raz): filtr za wolny;
+  - dłuższy zasięg podobieństwa odcisków w modelu (0,2 i 0,25 mapy zamiast 0,15): bez zysku (błąd 0,31 i 0,33).
+- **Wniosek:** krok 2 komórek na 0,1 s to ~0,25 mapy/s, czyli zwykły chód przy łączu 3–5 m. Dlatego filtr nadąża
+  za idącą osobą, a mimo to nie przerzuca kropki między miejscami lustrzanymi. Średnia pewność spadła do 36%:
+  rozkład jest szerszy, bo uczciwiej pokazuje niepewność. Pozostałe skoki przy obecności (3,1/min) to głównie
+  poprawki w czasie chodu. Wynik pochodzi z jednego nagrania (12 odcisków), więc trzeba go potwierdzić trasą
+  „Naucz mapę” w obecnym ustawieniu płytek.
+- **Sprawdzenie w dashboardzie:** nagranie odtworzone przez lokalny serwer WebSocket w czasie rzeczywistym, punkty
+  rundy 1 uczone w ich chwilach z nagrania, pozycja kropki odczytywana z mapy co 0,1 s:
+  - przez 4,4 min, także w czasie chodu, ani jednego przeskoku > 0,15 mapy;
+  - w staniu rundy 2 kropka przesunęła się najwyżej o 0,04 mapy;
+  - koniec przy nadajniku i przy odbiorniku wskazany dobrze; środek łącza pomylony z końcem przy nadajniku,
+    a prawa strona z lewą (lustro), jak w pomiarze offline.
+
+## 2026-12-02 — Narzędzia do eksperymentów RnD-plan3 (nagrywanie sesji, decyzja, analiza)
+
+- **Packet rate: na razie 200 pkt/s** (decyzja zespołu 2026-12-02, firmware już tak nadaje). Rozważane było 50
+  (okna detektorów jak przy strojeniu, audyt nie wykazał strat jakości przy 50, mniejsze obciążenie pasma); do
+  ustalenia przed pierwszym nagraniem EXP-01, potem bez zmian. `RATE=N ./build_flash.sh sta` buduje inny rate (płytka C).
+- **Odbiornik: tylko nadajnik A na liście `CSI_TX_MACS`.** Płytka C (48:9D:31:2F:BC:C8) ma być obcą płytką
+  w EXP-02, więc jej ramki firmware wycina i liczy (`CSI_FOREIGN_DROPPED`). Wymaga przeflashowania obu płytek A i B.
+- Decyzja `INTRUSION` = ruch **albo** obecność utrzymane 1 s; zachowuje dotychczasowe `presence.present`
+  (1 s / 3 s / 0,75), ale alarm zapala się też przy samym przejściu. `confirmS` przemiata `analyze.ts` offline.
+- Test bez płytek: zrzut czarnej skrzynki z 2026-12-01 20:24 (`pnpm synth`) → sesja z kalibracją i 13 próbami
+  z harmonogramu → `pnpm analyze`: decyzja odtworzona z `csi.log` zgadza się z zapisaną na żywo w 5339/5339 tickach.
+  Liczby czułości z tej sesji nic nie znaczą (etykiety nie odpowiadają nagraniu).
+- Uwaga przy pracy: sesja musi zawierać kalibrację; silnik na żywo ma historię sprzed sesji, więc różnicę
+  żywo/odtwarzanie liczymy od końca pierwszej kalibracji w sesji.
+
+## 2026-12-02 — Oczyszczona faza CSI jako cecha ruchu (offline)
+- **Hipoteza:** faza jest czulsza na mały ruch niż amplituda. ESP32 i tak wysyła I/Q, więc cecha nic nie kosztuje
+  w eterze ani w firmware.
+- **Sanityzacja** (`sanitizePhase` w `dashboard/lib/csi/parse.ts`): w dziedzinie zespolonej, bez rozwijania fazy.
+  Wspólne nachylenie z kąta sumy h[k+1]·conj(h[k]), potem offset osobno dla każdej połówki pasma.
+- **Nieudana pierwsza wersja (jeden offset na ramkę):** szum ramka do ramki w pustej strefie 0,34 rad (kwantyzacja
+  int8 dałaby ~0,03). Przyczyna: **połówki pasma (podnośne −26..−1 i +1..+26) mają w każdej ramce osobny offset**,
+  średnio −2,25 rad, z rozrzutem 0,42 rad między ramkami. Po osobnym offsecie dla połówek: szum 0,13 rad
+  ramka do ramki, std kołowe 0,09 rad w ciszy i 0,28 rad w czasie dojść (stosunek ~3, jak dla amplitudy: 0,11 → 0,33).
+  Z jednym offsetem faza wykrywała 0/12 dojść na nagraniu 2.
+- **Algorytm** (`dashboard/lib/csi/algorithms/phase.ts`): ten sam potok co nasz detektor amplitudy (odchyłka od
+  średniej typu ramki, bloki po 5 ramek, energia 2 składowych PCA w oknie 2 s, próg mediana + 8·MAD, ta sama
+  histereza), więc różnica wynika tylko z cechy. Dodatkowo wariant „nasz ruch + faza” (którykolwiek z dwóch).
+- **Wyniki** (`pnpm compare`, kalibracja 15 s jak we wcześniejszych porównaniach, jedno łącze, cisza 8 s):
+
+| Nagranie | Nasz ruch: dojścia / AUC | Faza: dojścia / AUC | Nasz + faza: dojścia / AUC | Cisza: czas ponad progiem (faza, nasz + faza) |
+|---|---|---|---|---|
+| 2 (16-19, 12 dojść) | 3/12 / 0,68 | 5/12 / **0,83** | **6/12** / 0,79 | 0%, 0% |
+| 1 (14-18, 12 dojść) | 5/12 / 0,72 | 2/12 / 0,54 | 5/12 / 0,66 | 0%, 0% |
+| Układ V (17-11, jedno łącze, 5 dojść) | 2/5 / 0,76 | 2/5 / **0,92** | 2/5 / 0,83 | 0%, 3% (z naszego) |
+
+- **Wnioski:**
+  - Faza rozdziela dojścia od ciszy lepiej niż amplituda na 2 z 3 nagrań (AUC 0,83 i 0,92 wobec 0,68 i 0,76),
+    a na nagraniu 1 gorzej (0,54).
+  - Połączenie „którykolwiek” nie dodało fałszywych alarmów w ciszy i na nagraniu 2 podwoiło liczbę wykrytych dojść.
+  - Maksimum wyniku fazy w ciszy to tylko 0,35–0,59 progu, więc próg z kalibracji jest dla fazy zachowawczy. Nie
+    stroimy go na tych nagraniach, bo cisza ma tylko 8 s.
+  - Do decyzji o włączeniu do dashboardu potrzebne jest długie nagranie pustej strefy (fałszywe alarmy) i nagranie
+    z obcym ESP32 na kanale. Cecha jest gotowa w `allAlgorithms`, więc wystarczy `pnpm compare`.
+- **Uwaga do narzędzia:** `scripts/compare.ts` bierze teraz `CALIBRATION_MS` z `lib/csi/timing.ts` (60 s). Na tych
+  nagraniach kalibracja 60 s nachodzi na pierwsze dojścia, a wyniki wszystkich algorytmów się psują (np. nasz ruch
+  0/12 na nagraniu 2). Powyższe liczby są z kalibracją 15 s.
+- **Wdrożone (2026-12-02):** faza to trzeci kanał detektora ruchu (`usePhase` w `DetectorOptions`, domyślnie włączony;
+  wynik = max z kanałów kształt, moc, faza). Odtworzenie tych samych nagrań: dojścia 6/12, 5/12, 2/5 (bez fazy 3/12,
+  5/12, 2/5), w ciszy bez zmian. `pnpm compare` pokazuje obie wersje („Nasz ruch” i „Nasz ruch bez fazy”).
+  Kafel „Ruch” w dashboardzie pokazuje wynik kanału fazy.
+
+## 2026-12-02 — Faza w obecności i na mapie strefy (offline)
+- **Hipoteza:** (1) faza pomoże wykryć stojącego człowieka (mikroruch z amplitudy odrzuciliśmy), (2) profil fazy
+  w punkcie to dodatkowe wymiary odcisku, więc lokalizacja na mapie będzie dokładniejsza.
+- **Zmiana** (`dashboard/lib/csi/presence.ts`, opcja `phaseCoefficients: 8`): odchyłka oczyszczonej fazy od średniej
+  kołowej pustej strefy, w tej samej bazie DCT co amplituda, doklejona do profilu. Szum każdego współczynnika
+  wyznacza kalibracja, więc kanał kształtu, mikroruch i odciski korzystają z fazy bez osobnych progów.
+- **Obecność** (`pnpm compare`, kalibracja 15 s; ostatnie 2 s każdego stania):
+
+| Nagranie | Bez fazy: stania / AUC / cisza „obecny” | Z fazą: stania / AUC / cisza „obecny” |
+|---|---|---|
+| 2 (16-19) | 9/12 / 1,00 / 0% | **10/12** / 1,00 / 0% |
+| 1 (14-18) | 8/12 / **0,89** / 0% | 8/12 / 0,80 / 0% |
+| Układ V (17-11, jedno łącze) | 5/5 / 1,00 / 22% | 5/5 / 1,00 / **0%** |
+
+- **Lokalizacja** (błąd przewidywania punktu tuż przed jego nauczeniem, w długościach łącza, punkty z ≥ 1 wcześniejszym):
+  z fazą w odciskach mediana 0,35 → 0,67 (nagranie 2), 0,56 → 0,69 (nagranie 1), 0,71 → 0,62 (układ V).
+  4 i 16 współczynników fazy dały podobne wyniki. **Nieudane:** faza w odciskach pogarsza mapę, prawdopodobnie
+  dlatego, że profil fazy przy tej samej osobie w tym samym miejscu zmienia się między wizytami bardziej niż
+  profil amplitudy (postawa, kilka cm obok), a model GP ma jedną wariancję odcisku (`ANCHOR_NOISE`) dla wszystkich wymiarów.
+- **Wdrożone:** faza w kanale obecności tak, mapa bez fazy (`locPhase: false`). Lokalizacja nadal się trochę
+  zmienia, bo faza zmienia moment wstrzymania doganiania dryfu profilu: nagranie 2 mediana 0,35 → 0,60 (średnia
+  0,49 → 0,53), nagranie 1 i układ V bez zmian. Przy 11 punktach to w granicach szumu, ale do obserwacji.
+- **Do zrobienia:** długie nagranie pustej strefy, bo przy 8 s ciszy fałszywej obecności nie da się wiarygodnie
+  zmierzyć; ewentualnie osobna wariancja odcisku dla wymiarów fazy, zanim wrócimy do fazy na mapie.
+
+## 2026-12-02 — Tempo zmian CSI: widmo zmian w czasie, rodzaj ruchu i źródła okresowe
+- **Hipotezy:**
+  1. Widmo zmian amplitudy w czasie odróżni chód od stania i pozwoli oszacować szybkość ruchu. Podstawa to model
+     „CSI-prędkość” z CARM (Wang i in., MobiCom 2015): ścieżka, której długość zmienia się z prędkością v, daje
+     oscylację amplitudy o częstotliwości f = v/λ (λ = 12,1 cm na kanale 13).
+  2. Okresowe źródło nieludzkie (wentylator, firanka) daje w widmie wąską linię o stałej częstotliwości, a człowiek nie.
+     Takie źródło da się więc rozpoznać i nie liczyć jako ruchu człowieka.
+- **Setup i dane:** wszystko offline (`pnpm activity <zrzut>`, ten sam kod co w dashboardzie):
+  - nagranie 2 (`data/dumps/2026-12-01T16-19-11-788Z.log`): jedno łącze po przekątnej strefy, firmware 20 MHz + 6 Mbit/s,
+    50 ramek/s, 12 punktów w 2 rundach, 2 kalibracje po 15 s;
+  - pomocniczo: nagranie 1 (`14-18-43`, stary firmware HT40 + legacy) i układ V (`17-11-39`, oba łącza);
+  - do pomiaru fałszywych „okresowych”: wszystkie 13 zrzutów, razem 112 min.
+- **Metoda** (`dashboard/lib/csi/activity.ts`, bez nowych zależności, FFT napisane od zera):
+  1. Znormalizowana amplituda minus średni profil typu ramki, na równej siatce czasu z zegara ESP32 (najbliższa ramka,
+     interpolacja tylko przy luce dłuższej niż 2 okresy). Okna liczone w czasie, siatka z `CSI_RATE` (50 albo 200).
+  2. Co 0,25 s: PCA (3 składowe) zmian podnośnych w oknie 3 s i widmo mocy (okno Hanna).
+  3. Energia ruchu w paśmie 0,3–10 Hz minus biały szum z pasma od 15 Hz do 0,9 częstotliwości Nyquista.
+     Próg z kalibracji pustej strefy jak w detektorze ruchu: mediana + 8·MAD.
+  4. Tempo = częstotliwość, poniżej której leży 80% nadwyżki energii nad szum. Prędkość zmiany długości ścieżki = tempo · λ.
+  5. Linie: widmo okna 4 s (suma podnośnych), uśrednione z czasem 3 s. Szczyt ≥ 6× ponad sąsiedztwo (±1,5 Hz),
+     stały w częstotliwości (±0,3 Hz) przez 5 s (przy ≥ 20× wystarczą 2 s), to źródło okresowe. Jego energię
+     zastępujemy tłem, a „reszta” to ruch nieokresowy.
+  6. Klasy: bezruch, ruch powolny (tempo < 2 Hz), ruch szybki (≥ 2 Hz) i źródło okresowe (wynik ≥ 1, reszta < 1,
+     stała linia). Histereza: wejście po 0,5 s, wyjście po 2 s poniżej 0,8.
+- **Odkrycie: w nagraniu 2 „dojście” z protokołu to w większości stanie.**
+  - Przebieg względem kliknięcia punktu (12 punktów): w czasie „dojścia” moc zmian 0–8 Hz jest −3…+4 dB względem
+    kalibracji, czyli tyle co w czasie stania.
+  - Wyraźny ruch (+5…+12 dB) kończy się zwykle 1–2 s przed kliknięciem i wraca 12–14 s po nim.
+  - Dashboard na żywo pokazał to samo: alarm ruchu włączał się 3–5 s przed kliknięciami.
+  - Wniosek: osoba w większości stała już w punkcie, gdy zaczynało się „dojście” (np. ktoś inny klikał, gdy doszła).
+    **Do potwierdzenia z zespołem.** Wcześniejsze „wykryte dojścia 3–5 z 12” mierzyły więc głównie okna stania.
+    Samo przejście między punktami jest dobrze widoczne.
+  - Etykiety do oceny:
+    - stanie: 5 s stania (pewne przy obu wyjaśnieniach);
+    - przejście: 12–18 s po kliknięciu, nie dalej niż do następnego kliknięcia. Wybrane po obejrzeniu danych (post hoc);
+    - pusto: kalibracja krzyżowa (próg z jednej 15-sekundowej kalibracji, test na drugiej i odwrotnie);
+    - dojście: etykieta z protokołu, tylko do porównania.
+- **Wyniki na nagraniu 2** (okna 3 s co 0,25 s, odsetek okien w każdej klasie):
+
+| Odcinek | Okien | bezruch | ruch powolny | ruch szybki | okresowe | Detektor ruchu: alarm |
+|---|---|---|---|---|---|---|
+| pusto (kalibracja krzyżowa) | 96 | 100% | 0% | 0% | 0% | 0% |
+| stanie | 88 | 80% | 18% | 2% | 0% | 27% |
+| dojście (protokół) | 88 | 73% | 11% | 16% | 0% | 31% |
+| przejście | 142 | 25% | 22% | 54% | 0% | 75% |
+
+| Ruch vs bezruch (zbalansowana trafność) | Tempo zmian | Detektor ruchu | AUC wyniku (tempo / detektor) |
+|---|---|---|---|
+| przejście vs stanie, runda 1 / runda 2 | 76% / 78% | 75% / 73% | 0,92 / 0,93 |
+| dojście (protokół) vs stanie | 53% | 52% | 0,63 / 0,65 |
+| przejście vs pusto | 88% | 87% | 0,97 / 0,96 |
+
+  - Pusta strefa: 0% okien z ruchem, najwyższy wynik 0,64 progu. Detektor ruchu: 0% alarmu, najwyżej 0,71.
+  - Opóźnienie: ruch po końcu stania wykryty w 12 z 12 przejść. Mediana o 0,2 s później niż detektor ruchu
+    (od 4,5 s wcześniej do 0,8 s później).
+  - Rodzaj ruchu, w oknach z ruchem: przejście to w 71% „ruch szybki”, stanie w 89% „ruch powolny” (razem 74%).
+    Tempo chodu: mediana 2,9 Hz ≈ 0,36 m/s zmiany długości ścieżki (kwartyle 2,1–4,1 Hz).
+  - Inne nagrania (przejście vs stanie, tempo zmian / detektor ruchu):
+    - nagranie 1 (stary firmware): 68% / 70%, rodzaj ruchu 85%, tempo chodu 4,1 Hz ≈ 0,50 m/s;
+    - układ V, łącze 1: 66% / 57%, rodzaj ruchu 78%;
+    - układ V, łącze 2 (martwy środek strefy, wpis wyżej): 50% / 56%.
+    Pusta strefa w układzie V się nie liczy: 2 z 3 kalibracji miały ruch (slowRatio 16–22 zamiast 1,8).
+- **Odporność: test syntetyczny.** Prawdziwe ramki pustej strefy (kalibracja 1, puszczana tam i z powrotem, bez skoków
+  na sklejeniach) plus syntetyczna ścieżka odbita od ruchomego obiektu: |H′ₖ| = |Hₖ|·|1 + a·e^{jθₖ(t)}|, nadmiarowe
+  opóźnienie 15 ns. Zmiana jest liczona w chwilach prawdziwych ramek. **To nie jest nagranie prawdziwego wentylatora.**
+  - Głośniejszy kanał (np. obce ESP32 na naszym kanale): biały szum dodany do ramek ciszy. Szum ×1,5 / ×2 / ×3 daje
+    0% / 0% / 0% fałszywego ruchu, tak jak detektor ruchu. Bez PCA przy ×3 było 15%. W pierwszej wersji (interpolacja
+    liniowa, bez PCA) szum ×2 dawał 43%, a ×3 89%.
+  - Wentylator: odbicie od obudowy przez cały czas, łopatki 40 s z rozpędzaniem przez 2 s. Długość ścieżki drga ±λ/4,
+    więc w widmie są linie f, 2f, 3f.
+
+| Wentylator (a = 0,4) | Detektor ruchu: alarm | Tempo zmian: okresowe (po 8 s) | Ruch człowieka (po 8 s) | Ruch człowieka (pierwsze 8 s) | Rozpoznany po |
+|---|---|---|---|---|---|
+| 1 Hz | 97% | 100% | 0% | 40% | 6,2 s |
+| 2,5 Hz | 63% | 100% | 0% | 65% | 6,7 s |
+| 4 Hz | 0% | 100% | 0% | 65% | 6,7 s |
+| 7 Hz | 0% | 100% | 0% | 60% | 6,7 s |
+| 11 Hz (ponad pasmem ruchu 10 Hz) | 0% | 0% (linia 87× wykryta, wynik < 1) | 0% | 0% | — |
+| 60 Hz (przy 50 ramkach/s alias przy nierównych odstępach) | 0% | 9% | 0% | 50% | 36 s |
+
+  - Wentylator, szczegóły:
+    - częstotliwość linii trafiona co do 0,01–0,02 Hz;
+    - przy a = 0,2 wentylator rzadko przekracza próg (okresowe 8–9% okien, reszta to bezruch) i nigdy nie daje
+      ruchu człowieka po ustaleniu linii;
+    - detektor ruchu nie widzi wentylatora ≥ 4 Hz, bo bloki po 5 ramek (100 ms) tłumią szybkie zmiany.
+      Tym samym słabo widzi szybkie składowe ruchu.
+  - Wentylator i człowiek naraz (wentylator 4 Hz, syntetyczny człowiek, oba a = 0,4):
+    - okna z człowiekiem to w 100% ruch człowieka (3 przebiegi);
+    - okna z samym wentylatorem to w 91–98% „okresowe”.
+  - Prawdziwe przejścia z dodanym wentylatorem: ruch człowieka w 71% okien (bez wentylatora 74%). Kolejne 25% to
+    „okresowe”, czyli okna, w których bez wentylatora był bezruch.
+  - Syntetyczny człowiek (losowa prędkość ścieżki 0,1–0,8 m/s): przy a = 0,4 wykryty po 2,0–2,2 s. Detektor ruchu:
+    po 3,8 s w 1 z 3 przebiegów, w 2 nie wykrył. Przy a = 0,1 żaden z nich go nie widzi.
+  - Prawdziwe dane, 112 min z ludźmi w hali: klasa „okresowe” w 0 z ~26,8 tys. kroków. Stabilna linia w 8 krokach
+    (0,03%): 1,7–1,8 Hz (rytm kroków) i 0,8 Hz.
+- **Koszt:** 0,8% jednego rdzenia przy 50 ramkach/s, 1,8% przy 200 ramkach/s (najdłuższe wywołanie ~20 ms).
+- **Odrzucone i nieudane próby:**
+  - Interpolacja liniowa na siatkę. Tłumi szum w wysokich częstotliwościach: biały szum w paśmie 15–22,5 Hz miał 0,66
+    poziomu z pasma ruchu, więc odejmowanie szumu było niedoszacowane (szum ×2 dawał 43% fałszywego ruchu).
+    Najbliższa ramka daje płaskie widmo szumu (0,94–1,02).
+  - Suma widm 51 podnośnych bez PCA. Trafność taka sama, ale szum ×3 dawał 15% fałszywego ruchu.
+    PCA (1, 2, 3 i 5 składowych): 74–78% w obu rundach, wybrane 3.
+  - Miara energia/szum zamiast odejmowania szumu: 59% / 72%, 21% ruchu w pustej strefie.
+  - Pasma bez najwolniejszych zmian (1–10 Hz i 2–12 Hz): 11% ruchu w pustej strefie. Wariant 2–12 Hz miał najlepszą
+    trafność (86% / 83%), ale reguła zapisana przed porównaniem (najlepsza runda 1 przy 0% w pustej strefie
+    i opóźnieniu ≤ +0,5 s) go wyklucza.
+  - Okna: 1 s (73% / 69%, 14% w pustej strefie), 2 s (73% / 77%), 4 s (78% / 82%, ale +0,5 s opóźnienia).
+    Wybrane 3 s: 76% / 78%, +0,2 s.
+  - Samo tempo (środek ciężkości widma) jako cecha chód vs stanie: AUC 0,53. Chód dodaje energię we wszystkich pasmach
+    do ~10 Hz, więc o tym, czy jest ruch, decyduje energia. Tempo pomaga dopiero w oknach z ruchem (szybki vs powolny).
+  - Próg linii 4× i 5 s bez szybkiej ścieżki dla wyrazistych linii: rytm kroków (~1,7 Hz) dawał stabilną linię
+    (wyrazistość 4,7–6,2×), a 4% okien „dojścia” wychodziło jako „okresowe”. Szczyty z ruchu człowieka dochodzą do 10×,
+    syntetyczny wentylator, przy którym detektor ruchu alarmuje, daje 30–90×.
+  - Pierwsze syntetyczne źródła (a ≤ 0,12) były niewidoczne. Normalizacja ramki usuwa wspólną część zmiany na wszystkich
+    podnośnych, więc liczy się tylko kształt zmiany. Potrzebne było nadmiarowe opóźnienie ścieżki i a = 0,1–0,4.
+  - Pierwsza wersja wentylatora włączała odbicie skokiem, co samo dawało szerokopasmowy impuls.
+    Teraz obudowa odbija przez cały czas, a łopatki się rozpędzają.
+- **Wnioski:**
+  - Hipoteza 1 potwierdzona częściowo:
+    - czy jest ruch: na poziomie okien trochę lepiej niż detektor ruchu (77% vs 74%), AUC równe;
+    - rodzaj ruchu: tempo odróżnia przejście od ruchu w miejscu w 74–85% okien z ruchem;
+    - szybkość: chód w tej strefie zmienia długość ścieżek z prędkością ~0,4–0,5 m/s;
+    - gestów w miejscu nie sprawdziliśmy, bo nie ma nagrania z takimi etykietami.
+  - Hipoteza 2 potwierdzona na danych syntetycznych:
+    - wentylator, który wywołuje alarm detektora ruchu, rozpoznany w 100% okien po 6–7 s;
+    - na 112 min prawdziwych danych 0 fałszywych „okresowych”;
+    - człowiek przy działającym wentylatorze nadal widoczny;
+    - przez pierwsze 6–7 s po włączeniu wentylator wygląda jak ruch.
+    **Wymaga nagrania prawdziwego wentylatora** (protokół niżej).
+- **Integracja w dashboardzie** (wyłącznie dopisana, detektor ruchu i jego alarm bez zmian):
+  - pole `activity` w `Tick`, analizator w silniku (kalibruje się razem z pozostałymi detektorami);
+  - kafel „Tempo zmian CSI” (`components/dashboard/activity.tsx`): klasa, tempo w Hz i m/s, linia okresowa
+    i spektrogram ostatnich 20 s. Gdy alarm ruchu zbiega się z klasą „okresowe”, kafel podpowiada, że alarm
+    najpewniej nie pochodzi od człowieka.
+  - Sprawdzone na drugim serwerze (port 3137) z odtwarzaniem nagrania: prawdziwa cisza, syntetyczny wentylator 4 Hz,
+    prawdziwe przejścia.
+    - Przy wentylatorze: „źródło okresowe, linia 4,0 Hz, 76–92× ponad tłem”, detektor ruchu „spokój”.
+    - Przy przejściach: „ruch szybki/powolny”, tempo np. 1,0 Hz ≈ 0,12 m/s.
+- **Protokół nagrania z wentylatorem** (do zrobienia; `pnpm activity <zrzut> --protocol` liczy z niego wszystkie miary,
+  `--rate` wykrywa się sam):
+  1. Wentylator ustawiony w strefie ~1 m od linii nadajnik–odbiornik, wyłączony. Operator z laptopem ≥ 2 m od płytek.
+  2. „Kalibruj pustą strefę”: 5 s na odejście, 60 s ciszy. Stoper od sygnału końca kalibracji.
+  3. Harmonogram:
+     - 0:00–0:30 pusto,
+     - 0:30–1:30 wentylator włączony, nikogo w strefie,
+     - 1:30–2:00 wentylator wyłączony, pusto,
+     - 2:00–2:30 chód tam i z powrotem przez strefę, przez linię płytek,
+     - 2:30–3:00 stanie nieruchomo w strefie,
+     - 3:00–3:30 gesty w miejscu (machanie ręką, skłony) bez kroków,
+     - 3:30–4:00 wyjście, pusto,
+     - 4:00–4:30 wentylator włączony, pusto,
+     - 4:30–5:00 wentylator nadal włączony i chód przez strefę,
+     - 5:00–5:30 wentylator wyłączony, pusto.
+  4. Od razu zrzut czarnej skrzynki (przycisk albo `POST /api/dump`; trzyma ostatnie 10 min).
+  5. Firanka albo zasłona na przeciągu: ten sam harmonogram z firanką zamiast wentylatora.
+
+## 2026-12-02 01:59 — Pilot 02: tor danych przy 50 pkt/s (sesja próbna)
+
+- **Układ:** jedno łącze A → B, kanał 13, 50 pkt/s (po przeflashowaniu z 200), salka. Sesja
+  `2026-12-02_0159_EXP-pilot-02_tordanych`, kalibracja 60 s w nagraniu, P0 ~1 min, 4 próby `stand` w P1.
+  Próba 2 zakłócona (brak etykiet stania/wyjścia) → pominięta (`pnpm analyze ... --exclude-trial 2`).
+- **Wynik (3 próby, za mało na wnioski):** wejście 3/3, alarm przy staniu 3/3, opóźnienie mediana 0,6 s (maks. 0,9 s,
+  liczone od klawisza). 0 fałszywych alarmów w 3,6 min pustej strefy (< ~50/h przy 95%). d' obecności w P1 = 4,1,
+  AUC 0,92 (pilot 01 przy 200 pkt/s: d' 2,1, AUC 0,84 — inna sesja i kalibracja, nie porównanie kontrolowane).
+- **Tor danych:** efektywnie 49,8 pkt/s, straty ~1,4 ramki/s, maks. przerwa 200 ms. Przy 200 pkt/s (pilot 01):
+  164 przyjęte/s, ~37/s odrzucone jako ponowienia, ~44/s „straty” (podejrzenie: poprawne ramki z jitterem wpadają
+  w okno ponowień 1,5 ms; niesprawdzone).
+- **Nagrywanie zwalidowane:** decyzja odtworzona z `csi.log` = zapisana na żywo w 3218/3218 tickach (zegar hosta
+  i zegar ESP).
+- **Uwaga do metodyki:** przy `confirmS = 5 s` pojawia się 1 „fałszywy alarm” — alarm z próby zapala się później niż
+  wyjście + 5 s marginesu i trafia do pustej strefy. Przy dłuższym `confirmS` margines po wyjściu trzeba wydłużyć.
+
+## 2026-12-02 02:26–04:27 — EXP-01, EXP-03, EXP-02, EXP-05 (sesje pomiarowe)
+
+Pełne wyniki, opisy i wnioski każdej sesji: [`docs/wyniki-eksperymentow.md`](wyniki-eksperymentow.md), raporty
+`pnpm analyze` w `analysis/<sesja>/`. W skrócie:
+
+- **02:26 EXP-01, nieudana:** 13 s po kalibracji trwała zmiana otoczenia, alarm zablokowany do końca (94% pustej
+  strefy), wszystkie próby nieoceniane. Analizator dostał kolumny „nieoceniane” i „czas z alarmem”.
+- **02:43 EXP-01:** wejście 9/9 (P1, P2, P3 × 3), reakcja ~2 s, wygaszenie ~8 s. P2 traci stojącą osobę (pokrycie
+  stania do 26%). Zmiana protokołu: P2 i P3 zamiast P4 i P5, 3 próby na pozycję, kalibracja 30 s.
+- **03:04 EXP-03:** 3 fałszywe alarmy w 10 min (wszystkie z obecności, wynik ≤ 1,4 progu), 0 w pierwszych 4 min.
+  Dryf tła 0,3 → 0,6 progu. Strojenie progu i `confirmS` offline nie usuwa alarmów bez utraty czułości.
+- **03:46 EXP-02:** płytka C, 10 pkt/s na kanale 13 (10,2 obcej ramki/s): 0 fałszywych alarmów, 9/9 wejść, tor danych
+  bez zmian.
+- **04:14 EXP-05:** drgania nadajnika bez wpływu, drgania odbiornika nie maskują osoby (6/6). Fałszywe alarmy od drgań
+  nierozstrzygnięte: osoba drgająca stała przy odbiorniku, płytka była przesunięta.
+- **Analizator:** margines 10 s (ogon alarmu ~8 s), pusta strefa liczona dopiero od kalibracji w sesji, opcje
+  `--exclude-trial` i `--until-min`.

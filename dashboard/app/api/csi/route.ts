@@ -1,4 +1,4 @@
-import { csiEngine } from "@/lib/csi/engine"
+import { csiEngine } from "@/lib/csi/server"
 
 // Strumień Server-Sent Events z danymi CSI (~10 paczek/s).
 export async function GET(request: Request) {

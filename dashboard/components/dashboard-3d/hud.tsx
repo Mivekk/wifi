@@ -1,0 +1,326 @@
+"use client"
+
+import * as React from "react"
+import Link from "next/link"
+
+import { beep } from "@/components/dashboard/beep"
+import {
+  CalibrateButton,
+  CalibrationBanner,
+} from "@/components/dashboard/calibration"
+import type { LinkState, ViewState } from "@/components/dashboard-3d/state"
+import type { SceneStats } from "@/components/dashboard-3d/world"
+import { Button, buttonVariants } from "@/components/ui/button"
+import { Switch } from "@/components/ui/switch"
+import type { ActivityKind } from "@/lib/csi/activity"
+import type { Tick } from "@/lib/csi/engine"
+import { cn } from "@/lib/utils"
+
+// Nakładka na scenę 3D: stan systemu, wyniki detektorów i te same akcje co w klasycznym widoku (kalibracja,
+// nauka mapy), przełącznik sylwetki i alert „wykryto przekroczenie”, gdy linia łącza jest czerwona.
+// Reszta ekranu przepuszcza kliknięcia do sceny (obrót kamery).
+
+/** Jednakowe przyciski w prawym górnym rogu: zaokrąglone, cienka obwódka, półprzezroczyste tło. */
+const PILL =
+  "inline-flex h-8 items-center rounded-full border border-white/12 bg-white/[0.04] px-3.5 text-xs font-normal text-white/80 hover:bg-white/10 hover:text-white dark:border-white/12 dark:bg-white/[0.04] dark:hover:bg-white/10"
+
+const KINDS: Record<ActivityKind, string> = {
+  still: "bezruch",
+  slow: "ruch powolny",
+  fast: "ruch szybki",
+  periodic: "źródło okresowe",
+}
+
+export function Hud({
+  tick,
+  state,
+  link,
+  sim,
+  scene,
+  showFigure,
+  onShowFigure,
+}: {
+  tick: Tick | null
+  state: ViewState
+  /** stan łącza = kolor linii w scenie; `intrusion` pokazuje alert */
+  link: LinkState
+  sim: boolean
+  /** płynność sceny (co sekundę) */
+  scene: SceneStats | null
+  showFigure: boolean
+  onShowFigure: (show: boolean) => void
+}) {
+  const status = tick?.status
+  const stats = tick?.stats
+  const presence = tick?.presence
+  const audio = React.useRef<AudioContext | null>(null)
+  const phase = presence?.learning?.phase ?? null
+  const lastPhase = React.useRef<string | null>(null)
+  const [error, setError] = React.useState<string | null>(null)
+
+  React.useEffect(() => {
+    // jak na mapie 2D: wysoki ton = stań nieruchomo, niski = koniec pomiaru punktu
+    if (audio.current && phase !== lastPhase.current) {
+      if (phase === "hold") beep(audio.current, 880)
+      if (phase === null && lastPhase.current === "hold")
+        beep(audio.current, 440)
+    }
+    lastPhase.current = phase
+  }, [phase])
+
+  const anchors = async (body: unknown) => {
+    // AudioContext musi powstać w obsłudze kliknięcia (polityka autoodtwarzania)
+    audio.current ??= new AudioContext()
+    const res = await fetch("/api/anchors", {
+      method: "POST",
+      body: JSON.stringify(body),
+    })
+    const data = await res.json().catch(() => ({}))
+    setError(res.ok ? null : (data.error ?? `błąd ${res.status}`))
+  }
+
+  const route = presence?.route ?? null
+  const learning = presence?.learning ?? null
+  const busy = !!status?.calibrating || state.noData
+
+  return (
+    <div className="pointer-events-none absolute inset-0 flex flex-col justify-between gap-4 p-4 font-mono text-[11px] text-white/55 md:p-6">
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center gap-3">
+            <span className="text-xs tracking-[0.35em] text-white uppercase">
+              CSI Sensing
+            </span>
+            {sim && (
+              <span className="rounded-sm border border-amber-400/50 px-1.5 py-px text-[10px] tracking-[0.2em] text-amber-300 uppercase">
+                symulacja
+              </span>
+            )}
+          </div>
+          <span className="flex items-center gap-1.5">
+            <span
+              className={cn(
+                "size-1.5 rounded-full",
+                state.connected ? "bg-emerald-400" : "bg-rose-500"
+              )}
+            />
+            {state.connected
+              ? sim
+                ? "dane syntetyczne"
+                : "połączono"
+              : (status?.error ?? "brak połączenia")}
+          </span>
+          <span>
+            kanał {stats?.channel ?? "—"} · {stats?.rate ?? "—"} pkt/s · RSSI{" "}
+            {stats?.rssi ?? "—"} dBm
+            {stats && stats.foreignRate + stats.foreignDroppedRate > 0
+              ? ` · obce ${stats.foreignRate + stats.foreignDroppedRate}/s`
+              : ""}
+            {scene ? ` · ${scene.fps} fps` : ""}
+          </span>
+        </div>
+        <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-2 font-sans">
+          <label className={cn(PILL, "cursor-pointer gap-2.5 select-none")}>
+            <Switch
+              checked={showFigure}
+              onCheckedChange={(checked) => onShowFigure(checked)}
+            />
+            Sylwetka
+          </label>
+          {!sim && (
+            <>
+              <CalibrateButton
+                className={PILL}
+                status={status}
+                connected={state.connected && !state.noData}
+              />
+              {route ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className={PILL}
+                  onClick={() => anchors({ action: "route_stop" })}
+                >
+                  Przerwij naukę
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className={PILL}
+                  disabled={!state.calibrated || busy || !!learning}
+                  onClick={() => anchors({ action: "route" })}
+                  title="Prowadzi przez 5 miejsc: przy odbiorniku, na środku, przy nadajniku, z lewej i z prawej"
+                >
+                  Naucz mapę
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="outline"
+                className={PILL}
+                disabled={!presence?.anchors.length && !route}
+                onClick={() => anchors({ action: "clear" })}
+              >
+                Wyczyść punkty
+              </Button>
+            </>
+          )}
+          <Link
+            href={sim ? "/3d" : "/"}
+            className={cn(
+              buttonVariants({ size: "sm", variant: "outline" }),
+              PILL
+            )}
+          >
+            {sim ? "Dane na żywo" : "Widok 2D"}
+          </Link>
+        </div>
+      </header>
+
+      <div className="mx-auto flex w-full max-w-xl flex-col gap-2 font-sans text-sm">
+        {!sim && (
+          <CalibrationBanner status={status} connected={state.connected} />
+        )}
+        {route && (
+          <div className="rounded-lg border border-sky-500/40 bg-sky-950/80 px-3 py-2 text-sky-100">
+            <span className="font-medium text-sky-300">
+              Nauka mapy {route.step}/{route.total}: {route.label}.
+            </span>{" "}
+            {learning?.phase === "hold"
+              ? `Stój nieruchomo… ${learning.remainingS} s`
+              : `Stań ${route.hint}${learning ? ` (pomiar za ${learning.remainingS} s)` : ""}.`}
+          </div>
+        )}
+        {error && <p className="text-center text-xs text-amber-400">{error}</p>}
+      </div>
+
+      {link === "intrusion" && <IntrusionAlert />}
+
+      <footer className="flex flex-col items-start justify-between gap-6 md:flex-row md:items-end">
+        <section className="flex w-full max-w-sm flex-col gap-3">
+          <div className="flex flex-col gap-2">
+            <Meter
+              label="ruch"
+              value={state.calibrated ? (tick?.motion.score ?? null) : null}
+              hot={state.alarm}
+              color="bg-rose-500"
+            />
+            {showFigure && (
+              <Meter
+                label="obecność"
+                value={state.calibrated ? (presence?.score ?? null) : null}
+                hot={state.present}
+                color="bg-blue-500"
+              />
+            )}
+            <div className="flex justify-between">
+              <span className="tracking-[0.2em] uppercase">tempo</span>
+              <span className="text-white/80">
+                {tick?.activity.kind && state.calibrated && !state.noData
+                  ? `${KINDS[tick.activity.kind]}${tick.activity.speedMs != null && tick.activity.kind !== "still" ? ` · ${tick.activity.speedMs.toFixed(2)} m/s` : ""}`
+                  : "—"}
+              </span>
+            </div>
+          </div>
+        </section>
+      </footer>
+    </div>
+  )
+}
+
+/** Wynik detektora względem progu: pasek do 2× progu, kreska w połowie = próg 1,0. */
+function Meter({
+  label,
+  value,
+  hot,
+  color,
+}: {
+  label: string
+  value: number | null
+  hot: boolean
+  color: string
+}) {
+  const fill = value == null ? 0 : Math.min(1, value / 2)
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex justify-between">
+        <span className="tracking-[0.2em] uppercase">{label}</span>
+        <span className={hot ? "text-white" : "text-white/80"}>
+          {value == null ? "—" : value.toFixed(2)}
+          <span className="text-white/30"> / 1.00</span>
+        </span>
+      </div>
+      <div className="relative h-0.5 w-full bg-white/10">
+        <div
+          className={cn(
+            "absolute inset-y-0 left-0 transition-[width] duration-150",
+            hot ? color : "bg-white/50"
+          )}
+          style={{ width: `${fill * 100}%` }}
+        />
+        <div className="absolute -top-1 left-1/2 h-2.5 w-px bg-white/40" />
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Alert na środku u góry, gdy decyzja to INTRUSION (linia łącza czerwona): same migające na przemian lampy
+ * sygnalizatora przejazdowego i napis pod nimi, bez karty i ramki.
+ */
+function IntrusionAlert() {
+  return (
+    <div
+      role="alert"
+      className="pointer-events-none absolute inset-x-0 top-[11%] flex animate-in flex-col items-center gap-3 px-4 duration-300 fade-in"
+    >
+      <CrossingLights />
+      <span className="text-center font-sans text-2xl font-semibold tracking-[0.18em] text-red-500 uppercase md:text-3xl">
+        Wykryto przekroczenie
+      </span>
+    </div>
+  )
+}
+
+/** Dwie czerwone lampy z daszkami, migające na przemian (1 Hz) jak na sygnalizatorze przejazdowym. */
+function CrossingLights() {
+  const id = React.useId()
+  return (
+    <svg
+      viewBox="0 0 120 52"
+      className="h-14 w-auto shrink-0 md:h-20"
+      aria-hidden
+    >
+      <defs>
+        <radialGradient id={`${id}-lamp`}>
+          <stop offset="0" stopColor="#fee2e2" />
+          <stop offset="0.45" stopColor="#ef4444" />
+          <stop offset="1" stopColor="#991b1b" />
+        </radialGradient>
+      </defs>
+      {[30, 90].map((cx, i) => (
+        <g key={cx}>
+          <path
+            d={`M ${cx - 21} 25 A 21 21 0 0 1 ${cx + 21} 25`}
+            fill="none"
+            stroke="#52525b"
+            strokeWidth="3"
+          />
+          <circle cx={cx} cy="30" r="17" fill="#3b0d0d" />
+          <circle cx={cx} cy="30" r="17" fill={`url(#${id}-lamp)`}>
+            <animate
+              attributeName="opacity"
+              values="1;0.06"
+              keyTimes="0;0.5"
+              dur="1s"
+              begin={i ? "-0.5s" : "0s"}
+              calcMode="discrete"
+              repeatCount="indefinite"
+            />
+          </circle>
+        </g>
+      ))}
+    </svg>
+  )
+}

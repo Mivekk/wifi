@@ -1,0 +1,9 @@
+session,trial,trial_type,position,interference,enter_ms,hold_start_ms,exit_ms,detected_enter,detected_hold,first_intrusion_ms,first_reason,latency_s,max_presence_score,max_motion_score,mean_p_present_hold,min_p_present_hold,max_p_moving_enter,false_alarm_count,alarm_before_enter,alarm_s
+2026-12-02_0414_EXP-05_drgania,1,stand,P0,,,,,,,,,,,,,,,0,,0
+2026-12-02_0414_EXP-05_drgania,2,stand,P0,,,,,,,,,,,,,,,0,,0
+2026-12-02_0414_EXP-05_drgania,3,stand,P1,drgania-odbiornik,1796181594237,1796181596781,1796181613174,1,1,1796181594286,presence,0.049,3.405,3.125,,,,0,1,18.900
+2026-12-02_0414_EXP-05_drgania,4,stand,P2,drgania-odbiornik,1796181659759,1796181661704,1796181685351,1,1,1796181661063,motion,1.304,2.742,1.766,,,,0,0,22.900
+2026-12-02_0414_EXP-05_drgania,5,stand,P3,drgania-odbiornik,1796181737629,1796181740396,1796181757113,1,1,1796181737638,presence,0.009,2.829,2.321,,,,0,1,19.400
+2026-12-02_0414_EXP-05_drgania,6,stand,P1,drgania-odbiornik,1796181806611,1796181809214,1796181828954,1,1,1796181806638,presence,0.027,4.091,3.194,,,,0,1,22.300
+2026-12-02_0414_EXP-05_drgania,7,stand,P2,drgania-odbiornik,1796181894976,1796181896963,1796181915329,1,1,1796181895059,presence,0.083,3.991,2.539,,,,0,1,20.300
+2026-12-02_0414_EXP-05_drgania,8,stand,P3,drgania-odbiornik,1796181973570,1796181976010,1796181996481,1,1,1796181973635,presence,0.065,3.534,2.366,,,,0,1,22.800
