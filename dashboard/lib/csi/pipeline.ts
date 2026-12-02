@@ -1,7 +1,9 @@
-// Wspólny potok detektorów: filtr ramek, detektor ruchu, detektor obecności, statystyki łącza i decyzja.
+// Wspólny potok detektorów: filtr ramek, detektor ruchu, detektor obecności, tempo zmian CSI, statystyki łącza
+// i decyzja.
 // Silnik na żywo (engine.ts) i odtwarzanie sesji (replay.ts) tworzą potok tylko przez createPipeline, więc oba tory
 // mają tę samą konfigurację (skalowanie okien do packet rate, czas kalibracji z timing.ts).
 
+import { ActivityAnalyzer } from "./activity"
 import { MotionDetector } from "./detector"
 import { IntrusionDecision, type DecisionOptions } from "./decision"
 import { FrameFilter, RETRY_GAP_US, type Verdict } from "./filter"
@@ -39,6 +41,8 @@ export class Pipeline {
   readonly presence: PresenceDetector
   readonly decision: IntrusionDecision
   readonly link: LinkStats
+  /** tempo zmian CSI: widmo zmian w czasie, rodzaj ruchu i źródła okresowe (activity.ts) */
+  readonly activity: ActivityAnalyzer
   /** czas ostatniej zaakceptowanej ramki (ms zegara detektorów) */
   lastFrameAt = 0
 
@@ -57,6 +61,7 @@ export class Pipeline {
     })
     this.decision = new IntrusionDecision(config.decision)
     this.link = new LinkStats(this.rate)
+    this.activity = new ActivityAnalyzer({ rate: this.rate })
   }
 
   /** Okno w ramkach przeskalowane tak, żeby trwało tyle co przy REFERENCE_RATE. */
@@ -95,12 +100,14 @@ export class Pipeline {
     this.link.push(frame.localTimestamp, now)
     const norm = this.motion.push(frame, now)
     this.presence.push(frame, now)
+    this.activity.push(frame, now)
     return { verdict, norm, relockedFrom }
   }
 
   calibrate(now: number, durationMs = CALIBRATION_MS) {
     this.motion.calibrate(now, durationMs)
     this.presence.calibrate(now, durationMs)
+    this.activity.calibrate(now, durationMs)
   }
 
   /** Decyzja w chwili ticku (co 100 ms). */
