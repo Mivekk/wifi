@@ -18,6 +18,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import { ActivityCard } from "@/components/dashboard/activity"
 import { ScoreChart, Spectrum, Waterfall } from "@/components/dashboard/charts"
 import { FresnelTable } from "@/components/dashboard/fresnel"
 import {
@@ -215,6 +216,13 @@ export function Dashboard() {
           busy={!!status?.calibrating || noData}
         />
       </section>
+
+      <ActivityCard
+        activity={tick?.activity}
+        alarm={alarm}
+        calibrated={calibrated && !status?.calibration}
+        noData={noData}
+      />
 
       <FresnelTable channel={stats?.channel ?? null} />
 

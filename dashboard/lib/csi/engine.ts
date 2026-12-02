@@ -3,6 +3,7 @@ import path from "node:path"
 
 import { ReadlineParser, SerialPort } from "serialport"
 
+import { ActivityAnalyzer, type ActivitySnapshot } from "./activity"
 import { MotionDetector } from "./detector"
 import { FrameFilter, RETRY_GAP_US } from "./filter"
 import { frameType, parseCsiLine, type CsiFrame } from "./parse"
@@ -124,6 +125,8 @@ export type Tick = {
       remainingS: number
     } | null
   }
+  /** tempo zmian CSI: widmo zmian w czasie, rodzaj ruchu i źródła okresowe (lib/csi/activity.ts) */
+  activity: ActivitySnapshot
   /** znormalizowane amplitudy ramek odebranych od ostatniego ticku */
   frames: number[][]
   /** wynik ruchu i obecności dla tych samych ramek */
@@ -159,6 +162,7 @@ class CsiEngine {
     blockFrames: scaled(5),
     adaptFrames: scaled(1500),
   })
+  private activity = new ActivityAnalyzer({ rate: RATE })
   private last: CsiFrame | null = null
   private pendingFrames: number[][] = []
   private pendingScores: number[] = []
@@ -214,6 +218,7 @@ class CsiEngine {
     this.stale = null
     this.motion.calibrate(now, CALIBRATION_MS)
     this.presence.calibrate(now, CALIBRATION_MS)
+    this.activity.calibrate(now, CALIBRATION_MS)
   }
 
   /** Uczy odcisk punktu mapy (x, y w 0..1): czas na dojście, potem pomiar w bezruchu. */
@@ -390,6 +395,7 @@ class CsiEngine {
     this.last = frame
     const norm = this.motion.push(frame, now)
     this.presence.push(frame, now)
+    this.activity.push(frame, now)
     if (this.chartCounter++ % CHART_STEP === 0) {
       this.pendingFrames.push(Array.from(norm, round3))
       this.pendingScores.push(
@@ -562,6 +568,7 @@ class CsiEngine {
           remainingS: Math.ceil(learning.remainingMs / 1000),
         },
       },
+      activity: this.activity.snapshot(this.last?.channel ?? null),
       frames: this.pendingFrames,
       scores: this.pendingScores,
       presenceScores: this.pendingPresence,
