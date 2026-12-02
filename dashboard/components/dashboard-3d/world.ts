@@ -5,34 +5,31 @@ import {
   CSS2DRenderer,
 } from "three/addons/renderers/CSS2DRenderer.js"
 
+import { Crossing } from "@/components/dashboard-3d/crossing"
 import { NetworkFigure } from "@/components/dashboard-3d/figure"
+import {
+  BOARD_Y,
+  LINK_M,
+  MAP_M,
+  RX_BOARD,
+  TX_BOARD,
+} from "@/components/dashboard-3d/layout"
 import type { ViewState } from "@/components/dashboard-3d/state"
 import type { ActivityKind } from "@/lib/csi/activity"
 import type { Tick } from "@/lib/csi/engine"
 import { SUBCARRIER_COUNT } from "@/lib/csi/parse"
-import {
-  GRID,
-  LINK_LENGTH,
-  linkCoords,
-  MIN_CONFIDENCE,
-  mirrors,
-  RX,
-  TX,
-} from "@/lib/csi/zone"
+import { GRID, linkCoords, MIN_CONFIDENCE, mirrors } from "@/lib/csi/zone"
 
 // Scena 3D dashboardu: te same dane co mapa strefy i kafle klasycznego widoku, bez nowych detektorów.
-// - Podłoga to mapa strefy (lib/csi/zone.ts) z lotu ptaka: x mapy → X świata, y mapy → Z świata. Kropki na podłodze
-//   to rozkład pozycji z modelu lokalizacji (ten sam heatmap co na mapie 2D).
+// - Tło to przejazd kolejowy (crossing.ts): płytki wiszą na słupkach półrogatek po skosie (layout.ts), więc mapa strefy
+//   (lib/csi/zone.ts) leży na podłodze obrócona wzdłuż tej przekątnej. Kropki na podłodze to rozkład pozycji z modelu
+//   lokalizacji (ten sam heatmap co na mapie 2D).
 // - Łącze nadajnik → odbiornik to wiązka 52 nici (po jednej na podnośną CSI) w pierwszej strefie Fresnela.
 //   Wybrzuszenie nici = obecność (kształt z odchyłki amplitud od pustej strefy), drganie = ruch (detektor ruchu
 //   widzi całe łącze, więc drga cała wiązka, mocniej tam, gdzie rozkład pozycji ma masę przy linii).
 // - Niebieska sylwetka stoi tam, gdzie model widzi obiekt, gdy działa detektor obecności albo ruchu; przezroczyste
 //   sylwetki to miejsca lustrzane, których jedno łącze nie odróżnia (jak przerywane znaczniki na mapie 2D).
 
-/** Bok strefy w metrach. Łącze ma 0,86 boku, czyli ~3,4 m (punkty trasy „przy płytce” wypadają ~0,5 m od niej). */
-const ZONE_M = 4
-const BOARD_Y = 0.9
-const LINK_M = LINK_LENGTH * ZONE_M
 const STRANDS = SUBCARRIER_COUNT
 const STRAND_SEGMENTS = 140
 const FOCUS_BINS = 32
@@ -75,21 +72,32 @@ const COLORS = {
   dot: new THREE.Color("#3f3f46"),
 }
 
+/** Widok startowy: z boku przekątnej łącza, nad przejazdem (nadajnik po lewej, odbiornik po prawej). */
 const HOME = {
-  position: new THREE.Vector3(4.5, 3.15, 3.15),
-  target: new THREE.Vector3(0, 0.75, 0),
+  position: new THREE.Vector3(10.6, 7.4, -8.1),
+  target: new THREE.Vector3(0, 0.5, 0),
 }
 
-const toWorld = (p: { x: number; y: number }, y = 0) =>
-  new THREE.Vector3((p.x - 0.5) * ZONE_M, y, (p.y - 0.5) * ZONE_M)
-
-const TX_POS = toWorld(TX, BOARD_Y)
-const RX_POS = toWorld(RX, BOARD_Y)
+const TX_POS = new THREE.Vector3(TX_BOARD.x, BOARD_Y, TX_BOARD.z)
+const RX_POS = new THREE.Vector3(RX_BOARD.x, BOARD_Y, RX_BOARD.z)
 const LINK_DIR = RX_POS.clone().sub(TX_POS).normalize()
 const LINK_SIDE = new THREE.Vector3()
   .crossVectors(LINK_DIR, new THREE.Vector3(0, 1, 0))
   .normalize()
 const LINK_UP = new THREE.Vector3().crossVectors(LINK_SIDE, LINK_DIR)
+
+/**
+ * Punkt mapy strefy (0..1) na podłodze przejazdu: położenie wzdłuż łącza i w poprzek niego (LINK_SIDE = „prawo”
+ * patrząc od nadajnika na odbiornik, jak na mapie 2D), w skali MAP_M.
+ */
+function toWorld(p: { x: number; y: number }, y = 0) {
+  const { along, across } = linkCoords(p.x, p.y)
+  return new THREE.Vector3(
+    TX_POS.x + along * (RX_POS.x - TX_POS.x) + across * MAP_M * LINK_SIDE.x,
+    y,
+    TX_POS.z + along * (RX_POS.z - TX_POS.z) + across * MAP_M * LINK_SIDE.z
+  )
+}
 
 /** Długość fali kanału 2,4 GHz (jak w components/dashboard/fresnel.tsx). */
 function wavelength(channel: number) {
@@ -232,7 +240,7 @@ void main() {
   if (d > 0.5) discard;
   // niebieski tylko, gdy w strefie ktoś jest; podgląd modelu przy pustej strefie zostaje szary
   vec3 c = mix(uBase, uColor, smoothstep(0.0, 0.3, vValue * uOpacity) * uTint);
-  gl_FragColor = vec4(c, smoothstep(0.5, 0.1, d) * (0.16 + 1.1 * vValue * uOpacity));
+  gl_FragColor = vec4(c, smoothstep(0.5, 0.1, d) * (0.05 + 1.1 * vValue * uOpacity));
   #include <colorspace_fragment>
 }`
 
@@ -282,7 +290,8 @@ export class World {
   private readonly renderer: THREE.WebGLRenderer
   private readonly labels = new CSS2DRenderer()
   private readonly scene = new THREE.Scene()
-  private readonly camera = new THREE.PerspectiveCamera(40, 1, 0.05, 60)
+  private readonly camera = new THREE.PerspectiveCamera(40, 1, 0.1, 150)
+  private readonly crossing = new Crossing()
   private readonly controls: OrbitControls
   private readonly observer: ResizeObserver
   private readonly glowTexture = glowTexture()
@@ -317,8 +326,8 @@ export class World {
     uOpacity: { value: 0 },
     uTint: { value: 0 },
     uPixelRatio: { value: 1 },
-    uSize: { value: 1.6 },
-    uGrow: { value: 5 },
+    uSize: { value: 2.6 },
+    uGrow: { value: 4 },
   }
   private readonly packetUniforms = {
     uCalm: { value: COLORS.calm },
@@ -417,7 +426,7 @@ export class World {
     this.labels.domElement.className = "pointer-events-none absolute inset-0"
     host.appendChild(this.labels.domElement)
 
-    this.scene.fog = new THREE.Fog(0x000000, 8, 17)
+    this.scene.fog = new THREE.Fog(0x000000, 18, 45)
     this.camera.position.copy(HOME.position)
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement)
@@ -425,8 +434,8 @@ export class World {
     this.controls.enableDamping = true
     this.controls.dampingFactor = 0.07
     this.controls.enablePan = false
-    this.controls.minDistance = 2.5
-    this.controls.maxDistance = 13
+    this.controls.minDistance = 3
+    this.controls.maxDistance = 35
     this.controls.maxPolarAngle = Math.PI * 0.47
     this.controls.addEventListener("start", this.onInteractStart)
     this.controls.addEventListener("end", this.onInteractEnd)
@@ -500,6 +509,8 @@ export class World {
           }
         : null
 
+    // rogatki opuszczone, gdy system jest uzbrojony (alert pociągu)
+    this.crossing.setArmed(tick?.decision.armed ?? true)
     this.updateAnchors(presence?.anchors ?? [])
     const learning = presence?.learning ?? null
     this.learn.group.visible = !!learning
@@ -577,6 +588,7 @@ export class World {
     const pulse = 1 + 0.35 * Math.sin(this.time * 5)
     this.learn.ring.scale.setScalar(pulse)
     this.learn.ring.material.opacity = 0.9 - 0.3 * pulse
+    this.crossing.update(dt, this.time)
     this.animateCamera(dt)
 
     this.controls.update(dt)
@@ -674,68 +686,9 @@ export class World {
   }
 
   private buildFloor() {
-    const grid = new THREE.GridHelper(18, 36, 0x27272a, 0x161618)
+    const grid = new THREE.GridHelper(80, 80, 0x161618, 0x0e0e10)
     grid.position.y = -0.002
-    this.scene.add(grid)
-
-    const h = ZONE_M / 2
-    const border = new THREE.LineLoop(
-      new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(-h, 0, -h),
-        new THREE.Vector3(h, 0, -h),
-        new THREE.Vector3(h, 0, h),
-        new THREE.Vector3(-h, 0, h),
-      ]),
-      new THREE.LineBasicMaterial({
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0.12,
-      })
-    )
-    this.scene.add(border)
-    // narożniki strefy
-    const corners: THREE.Vector3[] = []
-    const c = 0.28
-    for (const [sx, sz] of [
-      [-1, -1],
-      [1, -1],
-      [1, 1],
-      [-1, 1],
-    ]) {
-      const x = sx * h
-      const z = sz * h
-      corners.push(
-        new THREE.Vector3(x, 0, z),
-        new THREE.Vector3(x - sx * c, 0, z),
-        new THREE.Vector3(x, 0, z),
-        new THREE.Vector3(x, 0, z - sz * c)
-      )
-    }
-    this.scene.add(
-      new THREE.LineSegments(
-        new THREE.BufferGeometry().setFromPoints(corners),
-        new THREE.LineBasicMaterial({
-          color: 0xffffff,
-          transparent: true,
-          opacity: 0.55,
-        })
-      )
-    )
-    // „Lewo” i „prawo” jak na mapie 2D: patrząc od nadajnika w stronę odbiornika.
-    for (const [text, x, z] of [
-      ["lewo", -h - 0.3, -0.6],
-      ["prawo", h + 0.3, -0.6],
-    ] as const) {
-      const label = new CSS2DObject(
-        labelElement(
-          text,
-          null,
-          "font-mono text-[10px] tracking-[0.3em] text-white/30 uppercase"
-        )
-      )
-      label.position.set(x, 0, z)
-      this.scene.add(label)
-    }
+    this.scene.add(grid, this.crossing.group)
   }
 
   /** Kropki na podłodze strefy: jasność = prawdopodobieństwo, że obiekt stoi w tym miejscu (rozkład z lokalizacji). */
@@ -743,7 +696,7 @@ export class World {
     const positions = new Float32Array(DOTS * DOTS * 3)
     for (let j = 0; j < DOTS; j++)
       for (let i = 0; i < DOTS; i++) {
-        const p = toWorld({ x: i / (DOTS - 1), y: j / (DOTS - 1) }, 0.004)
+        const p = toWorld({ x: i / (DOTS - 1), y: j / (DOTS - 1) }, 0.02)
         positions.set([p.x, p.y, p.z], (j * DOTS + i) * 3)
       }
     const geometry = new THREE.BufferGeometry()
@@ -796,29 +749,6 @@ export class World {
       })
     )
     halo.scale.setScalar(0.32)
-    const pole = new THREE.Line(
-      new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(0, -at.y, 0),
-        new THREE.Vector3(0, -0.08, 0),
-      ]),
-      new THREE.LineBasicMaterial({
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0.16,
-      })
-    )
-    const base = new THREE.Mesh(
-      new THREE.RingGeometry(0.16, 0.17, 64),
-      new THREE.MeshBasicMaterial({
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0.25,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      })
-    )
-    base.rotation.x = -Math.PI / 2
-    base.position.y = -at.y + 0.003
     const label = new CSS2DObject(
       labelElement(
         name,
@@ -826,9 +756,10 @@ export class World {
         "font-mono text-[11px] tracking-[0.25em] text-white/85 uppercase whitespace-nowrap"
       )
     )
-    label.position.set(0, 0.24, 0)
+    // podpis nad słupkiem: między płytką a szczytem słupka są sygnalizator i krzyż św. Andrzeja
+    label.position.set(0, 2.8 - at.y, 0)
     label.center.set(0.5, 1)
-    group.add(core, shell, halo, pole, base, label)
+    group.add(core, shell, halo, label)
     this.scene.add(group)
     return { core, shell, halo }
   }
@@ -994,7 +925,7 @@ export class World {
       })
     )
     ground.rotation.x = -Math.PI / 2
-    ground.position.y = 0.006
+    ground.position.y = 0.02
     const label = new CSS2DObject(
       labelElement(
         ghost ? "albo tu?" : "człowiek",
@@ -1033,7 +964,7 @@ export class World {
       })
     )
     ring.rotation.x = -Math.PI / 2
-    ring.position.y = 0.008
+    ring.position.y = 0.025
     const column = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints([
         new THREE.Vector3(0, 0, 0),
@@ -1086,7 +1017,7 @@ export class World {
           opacity: 0.45,
         })
       )
-      cross.position.copy(toWorld(a, 0.01))
+      cross.position.copy(toWorld(a, 0.025))
       const label = new CSS2DObject(
         labelElement(
           String(a.id),
@@ -1286,7 +1217,7 @@ export class World {
       const along = state.along
       const r0 = this.value.radius * 2 * Math.sqrt(along * (1 - along))
       wave.position.copy(TX_POS).lerp(RX_POS, along)
-      wave.scale.setScalar(r0 + state.age * 1.1)
+      wave.scale.setScalar(r0 + state.age * 0.15 * LINK_M)
       wave.material.opacity = 0.75 * (1 - state.age) ** 2
     })
   }

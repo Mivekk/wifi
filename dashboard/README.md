@@ -23,8 +23,13 @@ Zmienne środowiskowe (opcjonalne):
 Pełnoekranowa, czarna wizualizacja tych samych wyników: http://localhost:3000/3d (link „Widok 3D” w nagłówku
 klasycznego widoku). Nie ma w niej nowych detektorów, rysuje paczki `Tick` z `/api/csi` (`components/dashboard-3d/`).
 
-- **Płytki**: nadajnik i odbiornik jako kule na wysokości 0,9 m, w miejscach z `lib/csi/zone.ts`. Bok mapy strefy
-  to 4 m, więc łącze ma ~3,4 m (punkty trasy „przy płytce” wypadają ~0,5 m od niej, jak P2/P3 w sesjach).
+- **Przejazd kolejowy**: tor jednotorowy (szyny, podkłady) przecina drogę dwupasową, a na skos stoją dwie półrogatki
+  z ramionami w biało-czerwone pasy, sygnalizatorami i krzyżami św. Andrzeja (`components/dashboard-3d/crossing.ts`,
+  wymiary w `layout.ts`: jezdnia 6 m, rogatki 4 m od osi toru). Płytki ESP32 wiszą na słupkach rogatek na wysokości
+  1,3 m, więc łącze (~10,4 m) przecina przejazd po przekątnej, nad torem i obiema jezdniami. Mapa strefy z
+  `lib/csi/zone.ts` jest bez jednostek, więc scena kładzie ją na podłodze wzdłuż tej przekątnej w skali łącza.
+  Ramiona są opuszczone i światła migają, gdy system jest uzbrojony (alert pociągu, `decision.armed`); bez alertu
+  ramiona się podnoszą. To typowy przejazd, a nie pomiar konkretnego miejsca.
 - **Łącze**: 52 nici, po jednej na podnośną CSI, w elipsoidzie pierwszej strefy Fresnela (promień z λ kanału, jak
   w tabeli Fresnela). Alarm detektora ruchu (całe łącze) rozkołysuje wiązkę na czerwono, a fale rozchodzą się od
   miejsca, w którym rozkład pozycji ma masę przy linii. Obecność wybrzusza nici na niebiesko. Siłę obu efektów daje
@@ -35,9 +40,9 @@ klasycznego widoku). Nie ma w niej nowych detektorów, rysuje paczki `Tick` z `/
   w podpisie. Gdy model nie odróżnia miejsc lustrzanych (`estimate.ambiguous`), stoją tam przezroczyste sylwetki
   „albo tu?”. Sylwetka idzie, gdy estymata się przesuwa, a przy alarmie ruchu bez przesunięcia drepcze w miejscu.
 - **Podłoga**: kropki to rozkład pozycji (25 × 25); przy pustej strefie szary, blady podgląd modelu.
-- **HUD**: stan decyzji (`decision`), opis pozycji, wyniki ruchu i obecności względem progu, tempo zmian CSI;
-  kalibracja i nauka mapy jak w widoku 2D. Mysz: obrót i zoom, dwuklik wraca do widoku startowego; po 8 s bez ruchu
-  kamera powoli się kołysze.
+- **HUD**: stan decyzji (`decision`: przejazd wolny / obiekt na przejeździe / brak alertu pociągu), opis pozycji,
+  wyniki ruchu i obecności względem progu, tempo zmian CSI; kalibracja i nauka mapy jak w widoku 2D. Mysz: obrót
+  i zoom, dwuklik wraca do widoku startowego; po 8 s bez ruchu kamera powoli się kołysze.
 - **Wydajność**: scena rysuje się wprost na płótno, bez post-processingu. Pierwsze wersje (poświata UnrealBloom
   i MSAA 4× na buforze HalfFloat, bufor ×2 na ekranie HiDPI) cięły się w przeglądarce zespołu, a poświata była za mocna.
   Pomiar na laptopie zespołu (Intel Iris Xe): cała klatka z logiką i etykietami ~2 ms przy 1024×768. Rozdzielczość
@@ -45,8 +50,8 @@ klasycznego widoku). Nie ma w niej nowych detektorów, rysuje paczki `Tick` z `/
   24 ms, scena sama zmniejsza rozdzielczość. Przeglądarka bez akceleracji GPU (SwiftShader, llvmpipe) dostaje od razu
   najniższy poziom i ostrzeżenie w HUD; tam też widać licznik fps. `/3d?q=1` … `/3d?q=3` wymusza poziom (3 = najlżejszy).
 - **Symulacja**: `/3d?sim` (albo `/3d?sim=14`: od 14. sekundy) odgrywa 44-sekundowy scenariusz syntetyczny bez płytek
-  (wejście, stanie na linii, stanie przy nadajniku z lustrem przy odbiorniku, wyjście) z plakietką „symulacja”.
-  Służy tylko do podglądu sceny, to nie są pomiary.
+  (wejście na przejazd, stanie na linii łącza, stanie przy nadajniku z lustrem przy odbiorniku, zejście) z plakietką
+  „symulacja”. Służy tylko do podglądu sceny, to nie są pomiary.
 
 ## Jak to działa
 

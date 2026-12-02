@@ -227,7 +227,11 @@ export function Hud({
         <section className="hidden max-w-xs flex-col gap-1.5 text-[10px] leading-relaxed md:flex">
           <Legend
             swatch="bg-white"
-            text="TX / RX — nadajnik i odbiornik ESP32"
+            text="TX / RX — płytki ESP32 na słupkach półrogatek"
+          />
+          <Legend
+            swatch="bg-red-600"
+            text="rogatki opuszczone — alert pociągu (uzbrojony)"
           />
           <Legend
             swatch="bg-zinc-300"
@@ -247,7 +251,7 @@ export function Hud({
           />
           <Legend
             swatch="bg-zinc-600"
-            text="elipsoida — pierwsza strefa Fresnela"
+            text="elipsoida — pierwsza strefa Fresnela łącza"
           />
           <span className="mt-1 text-white/30">
             przeciągnij: obrót · kółko: zoom · 2× klik: widok startowy
@@ -291,24 +295,24 @@ function headline(tick: Tick | null, state: ViewState) {
   const decision = tick?.decision
   if (decision?.state === "DISARMED")
     return {
-      text: "nieuzbrojony",
+      text: "brak alertu pociągu",
       tone: "text-white/60",
-      detail: "detektory działają, alarm wyłączony",
+      detail: "rogatki otwarte, detektory działają, alarm wyłączony",
     }
   if (decision?.state === "INTRUSION")
     return {
-      text: "intruz w strefie",
+      text: "obiekt na przejeździe",
       tone: "text-rose-400",
       detail:
         decision.reason === "motion" ? "wykryty ruch" : "wykryta obecność",
     }
   if (state.alarm || state.present)
     return {
-      text: "coś w strefie",
+      text: "coś na przejeździe",
       tone: "text-blue-300",
       detail: "potwierdzanie (1 s)…",
     }
-  return { text: "strefa pusta", tone: "text-emerald-400", detail: null }
+  return { text: "przejazd wolny", tone: "text-emerald-400", detail: null }
 }
 
 /** Wynik detektora względem progu: pasek do 2× progu, kreska w połowie = próg 1,0. */

@@ -2,6 +2,7 @@
 
 import * as React from "react"
 
+import { MAP_M } from "@/components/dashboard-3d/layout"
 import type { Tick } from "@/lib/csi/engine"
 import { SUBCARRIER_COUNT } from "@/lib/csi/parse"
 import {
@@ -31,7 +32,6 @@ const PATH = [
 const LOOP_S = PATH[PATH.length - 1].t
 const TICK_S = 0.1
 const FRAMES_PER_TICK = 5
-const ZONE_M = 4
 
 const BASELINE = Array.from(
   { length: SUBCARRIER_COUNT },
@@ -72,7 +72,7 @@ export class SimSource {
     const pos = positionAt(this.time)
     const before = positionAt(this.time - TICK_S)
     const speed =
-      (Math.hypot(pos.x - before.x, pos.y - before.y) / TICK_S) * ZONE_M
+      (Math.hypot(pos.x - before.x, pos.y - before.y) / TICK_S) * MAP_M
     const inside = pos.x >= 0 && pos.x <= 1 && pos.y >= 0 && pos.y <= 1
     const walking = inside && speed > 0.08
     const sens = inside ? linkSensitivity(pos.x, pos.y) : 0
