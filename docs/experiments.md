@@ -806,3 +806,37 @@ Wszystkie trzy pliki ponownie sprawdziłem `--dry-run`: aplikują się czysto. F
      - 5:00–5:30 wentylator wyłączony, pusto.
   4. Od razu zrzut czarnej skrzynki (przycisk albo `POST /api/dump`; trzyma ostatnie 10 min).
   5. Firanka albo zasłona na przeciągu: ten sam harmonogram z firanką zamiast wentylatora.
+
+## 2026-12-02 01:59 — Pilot 02: tor danych przy 50 pkt/s (sesja próbna)
+
+- **Układ:** jedno łącze A → B, kanał 13, 50 pkt/s (po przeflashowaniu z 200), salka. Sesja
+  `2026-12-02_0159_EXP-pilot-02_tordanych`, kalibracja 60 s w nagraniu, P0 ~1 min, 4 próby `stand` w P1.
+  Próba 2 zakłócona (brak etykiet stania/wyjścia) → pominięta (`pnpm analyze ... --exclude-trial 2`).
+- **Wynik (3 próby, za mało na wnioski):** wejście 3/3, alarm przy staniu 3/3, opóźnienie mediana 0,6 s (maks. 0,9 s,
+  liczone od klawisza). 0 fałszywych alarmów w 3,6 min pustej strefy (< ~50/h przy 95%). d' obecności w P1 = 4,1,
+  AUC 0,92 (pilot 01 przy 200 pkt/s: d' 2,1, AUC 0,84 — inna sesja i kalibracja, nie porównanie kontrolowane).
+- **Tor danych:** efektywnie 49,8 pkt/s, straty ~1,4 ramki/s, maks. przerwa 200 ms. Przy 200 pkt/s (pilot 01):
+  164 przyjęte/s, ~37/s odrzucone jako ponowienia, ~44/s „straty” (podejrzenie: poprawne ramki z jitterem wpadają
+  w okno ponowień 1,5 ms; niesprawdzone).
+- **Nagrywanie zwalidowane:** decyzja odtworzona z `csi.log` = zapisana na żywo w 3218/3218 tickach (zegar hosta
+  i zegar ESP).
+- **Uwaga do metodyki:** przy `confirmS = 5 s` pojawia się 1 „fałszywy alarm” — alarm z próby zapala się później niż
+  wyjście + 5 s marginesu i trafia do pustej strefy. Przy dłuższym `confirmS` margines po wyjściu trzeba wydłużyć.
+
+## 2026-12-02 02:26–04:27 — EXP-01, EXP-03, EXP-02, EXP-05 (sesje pomiarowe)
+
+Pełne wyniki, opisy i wnioski każdej sesji: [`docs/wyniki-eksperymentow.md`](wyniki-eksperymentow.md), raporty
+`pnpm analyze` w `analysis/<sesja>/`. W skrócie:
+
+- **02:26 EXP-01, nieudana:** 13 s po kalibracji trwała zmiana otoczenia, alarm zablokowany do końca (94% pustej
+  strefy), wszystkie próby nieoceniane. Analizator dostał kolumny „nieoceniane” i „czas z alarmem”.
+- **02:43 EXP-01:** wejście 9/9 (P1, P2, P3 × 3), reakcja ~2 s, wygaszenie ~8 s. P2 traci stojącą osobę (pokrycie
+  stania do 26%). Zmiana protokołu: P2 i P3 zamiast P4 i P5, 3 próby na pozycję, kalibracja 30 s.
+- **03:04 EXP-03:** 3 fałszywe alarmy w 10 min (wszystkie z obecności, wynik ≤ 1,4 progu), 0 w pierwszych 4 min.
+  Dryf tła 0,3 → 0,6 progu. Strojenie progu i `confirmS` offline nie usuwa alarmów bez utraty czułości.
+- **03:46 EXP-02:** płytka C, 10 pkt/s na kanale 13 (10,2 obcej ramki/s): 0 fałszywych alarmów, 9/9 wejść, tor danych
+  bez zmian.
+- **04:14 EXP-05:** drgania nadajnika bez wpływu, drgania odbiornika nie maskują osoby (6/6). Fałszywe alarmy od drgań
+  nierozstrzygnięte: osoba drgająca stała przy odbiorniku, płytka była przesunięta.
+- **Analizator:** margines 10 s (ogon alarmu ~8 s), pusta strefa liczona dopiero od kalibracji w sesji, opcje
+  `--exclude-trial` i `--until-min`.
