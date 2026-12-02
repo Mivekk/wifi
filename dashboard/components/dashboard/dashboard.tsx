@@ -24,6 +24,7 @@ import {
   CalibrateButton,
   CalibrationBanner,
 } from "@/components/dashboard/calibration"
+import { SessionPanel } from "@/components/dashboard/session"
 import { ZoneMap } from "@/components/dashboard/zone-map"
 import { useCsiStream } from "@/hooks/use-csi-stream"
 import { cn } from "@/lib/utils"
@@ -79,6 +80,8 @@ export function Dashboard() {
 
       <CalibrationBanner status={status} connected={connected} />
 
+      <SessionPanel tick={tick} />
+
       <section className="grid gap-4 sm:grid-cols-2 md:grid-cols-4">
         <Card
           className={cn(
@@ -103,7 +106,8 @@ export function Dashboard() {
             wynik {motion?.score?.toFixed(2) ?? "—"} / próg 1.00
             <br />
             kształt {motion?.channels.amp?.toFixed(2) ?? "—"} · moc{" "}
-            {motion?.channels.rssi?.toFixed(2) ?? "—"}
+            {motion?.channels.rssi?.toFixed(2) ?? "—"} · faza{" "}
+            {motion?.channels.phase?.toFixed(2) ?? "—"}
           </CardContent>
         </Card>
         <Card
@@ -135,7 +139,10 @@ export function Dashboard() {
             presence?.estimate &&
             presence.estimate.confidence >= MIN_CONFIDENCE ? (
               <>
-                {describePosition(presence.estimate)}
+                {describePosition(
+                  presence.estimate,
+                  presence.estimate.ambiguous
+                )}
                 <br />
               </>
             ) : null}
@@ -162,8 +169,10 @@ export function Dashboard() {
         <Stat
           icon={<ActivityIcon />}
           label="Odrzucone ramki"
-          value={stats ? `${stats.foreignRate}` : "—"}
-          unit={`obce/s · uszkodzone ${stats?.rejectedRate ?? 0}/s · ponowienia ${stats?.retryRate ?? 0}/s`}
+          value={
+            stats ? `${stats.foreignRate + stats.foreignDroppedRate}` : "—"
+          }
+          unit={`obce/s (firmware ${stats?.foreignDroppedRate ?? 0}) · uszkodzone ${stats?.rejectedRate ?? 0}/s · ponowienia ${stats?.retryRate ?? 0}/s · straty ${stats?.lost ?? 0}/s`}
         />
       </section>
 

@@ -50,9 +50,20 @@ Zmienne środowiskowe (opcjonalne):
     bez nauczonych punktów założenie wynika tylko z fizyki łącza (czułość największa przy linii, najszerszy pas
     w połowie drogi), więc rozkład jest symetrycznym pasem. Jedno łącze nie odróżnia lewej strony od prawej
     ani strony nadajnika od odbiornika. Każdy punkt nauczony kliknięciem na mapie (5 s na dojście, 5 s stania)
-    łamie tę symetrię i wyostrza rozkład. Miejsce wskazujemy dopiero przy pewności ≥ 15%,
+    łamie tę symetrię i wyostrza rozkład. Szum odcisku to zmierzona zmienność między wizytami w tym samym miejscu
+    (wariancja 2,5 z² na współczynnik). Miejsce wskazujemy dopiero przy pewności ≥ 15%,
+  - **filtr w czasie** (`lib/csi/track.ts`): rozkład z każdego okna 3 s trafia co 0,1 s do filtra bayesowskiego
+    na siatce: człowiek przesuwa się o ~2 komórki na krok, z 1% szansy na skok w dowolne miejsce. Kropka przeskakuje
+    do odległego szczytu dopiero, gdy ten ma 2× więcej masy. Na nagraniu z etykietami przy staniu 0 przeskoków/min
+    (bez filtra 8,6), średni błąd 0,29 długości łącza (0,33), koniec łącza dobrze w 81% okien (62%),
+  - **„Naucz mapę”**: trasa 5 miejsc (przy odbiorniku, na środku, przy nadajniku, z lewej, z prawej) z instrukcją
+    nad mapą. Bez odcisków przy obu płytkach końce łącza są nie do odróżnienia. Drugie przejście trasy jest testem:
+    pod mapą widać, gdzie model widział osobę przed nauką każdego miejsca, i wynik „nadajnik vs odbiornik”,
+  - **niejednoznaczność**: gdy lustrzany koniec łącza (albo druga strona linii) ma ≥ 70% masy części ze szczytem,
+    opis brzmi „przy jednej z płytek (nie wiadomo której)” („z boku linii (lewo albo prawo)”), a mapa rysuje
+    przerywany znacznik w lustrzanym miejscu. Pod mapą: masa rozkładu przy nadajniku, w połowie i przy odbiorniku,
   - **krzywa uczenia**: przy każdym nowym punkcie zapisujemy, gdzie model widział osobę, zanim go poznał
-    (błąd w odległościach nadajnik–odbiornik), widoczna pod mapą.
+    (błąd w odległościach nadajnik–odbiornik), widoczna pod mapą i w czarnej skrzynce (zdarzenie `learned`).
 - **Czarna skrzynka**: serwer trzyma ostatnie 10 min surowych linii CSI i zdarzeń (kalibracja, nauka punktów,
   włączenia/wyłączenia obecności i alarmu). `POST /api/dump` zapisuje je do `data/dumps/` (poza gitem).
 - `pnpm eval <plik>` (`scripts/evaluate.ts`): odtwarza zrzut czarnej skrzynki lub surowy zrzut z portu
@@ -69,6 +80,38 @@ Zmienne środowiskowe (opcjonalne):
   jest na gałęzi `algorytmy-3-plytki`.
 - `components/dashboard`: wykresy ruchu i obecności (30 s), mapa strefy, tabela szerokości strefy Fresnela,
   wodospad CSI (52 podnośne × 10 s), profil kanału (teraz vs. kalibracja).
+
+## Sesje pomiarowe i analiza (EXP-01…03, ewaluacja końcowa)
+
+Packet rate jest jeden dla wszystkich eksperymentów: **200 pkt/s** (`firmware/sdkconfig.sta`, `CSI_RATE=200`
+w `.env.local`; okna detektorów są skalowane do tej wartości). Inny rate: `RATE=10 ./firmware/build_flash.sh sta PORT` (np. płytka C jako generator zakłóceń
+10 i 50 pkt/s). Odbiornik ma na liście `CSI_TX_MACS` tylko nadajnik A, więc ramki płytki C są wycinane w firmware
+i liczone w `CSI_FOREIGN_DROPPED` (dawka zakłócenia, kolumna `foreign_dropped`). Ustaw też `CSI_TX_MAC` (nadajnik A).
+
+1. Panel „Sesja pomiarowa”: EXP, etykieta, miejsce → **Start sesji**, potem **Skan kanałów**.
+2. **Kalibruj pustą strefę** już w trakcie sesji (kalibracja musi być w nagraniu, inaczej odtworzenie nie zgodzi się
+   z wynikiem na żywo). Etykiety prób: `T` próba, `E` wszedł, `S` stoi, `X` wyszedł, `N` koniec próby (numer +1),
+   `O` obca osoba obok, `I` zakłócenie start/stop, `L` światło, `A` alert pociągu (uzbrojenie). Pozycja (P0–P5)
+   i typ próby (`stand`/`pass`) z list w panelu.
+3. **Zatrzymaj sesję** (csi.log jest kompresowany), drugi skan kanałów zrób przed zatrzymaniem.
+4. `pnpm analyze ../data/sessions/<sesja> [...]` → `analysis/<EXP>/summary.md`, `trials.csv`, `timeline-*.svg`.
+
+Pliki sesji (`data/sessions/`, poza gitem): `csi.log.gz` (czas hosta + surowa linia, znaczniki `#TICK`
+i `#EVENT`), `events.csv` (etykiety i przejścia stanu), `stats.csv` (co 100 ms: decyzja, wyniki, rate, straty,
+obce ramki), `meta.json` (commit, konfiguracja, progi z kalibracji, skany), `scan-<n>.txt`.
+
+API (nasłuch tylko na 127.0.0.1): `POST /api/session` `{action:"start",exp,label,meta}` / `{action:"stop"}`,
+`GET /api/session`, `POST /api/label` `{type, position?, trial?, trial_type?, source?, interference?, lighting?, note?}`
+(typy w `lib/csi/labels.ts`), `POST /api/scan` (nmcli).
+
+Kod: `lib/csi/pipeline.ts` (jeden potok detektorów dla silnika i odtwarzania), `decision.ts` (CLEAR / INTRUSION /
+BLIND / DISARMED: ruch albo obecność utrzymane przez `confirmS` = 1 s, wyjście po 3 s ciszy), `linkstats.ts`
+(efektywny rate, straty z zegara ESP), `session.ts` (nagrywanie), `replay.ts` (odtworzenie z zegarem hosta albo
+ESP), `stats.ts` (Wilson, d', AUC), `scripts/analyze.ts`. `pnpm synth <zrzut.log>` odgrywa zrzut czarnej skrzynki
+przez prawdziwy silnik z etykietami z harmonogramu: test toru danych bez płytek (na zrzucie z 2026-12-01 różnica
+decyzji żywo/odtwarzanie = 0 na 5339 tickach).
+
+Jeszcze niezrobione: procenty z kalibracji (`anomaly`, `p_present`, `p_moving` — kolumny puste) i runner protokołów.
 
 ## Zależności
 
@@ -93,3 +136,4 @@ Zmienne środowiskowe (opcjonalne):
 | ESPectre: MVS | [francescopace/espectre](https://github.com/francescopace/espectre), tag 2.8.0, micro-espectre/src | GPL-3.0-only | tylko lokalnie, do testów: oryginalny kod w osobnym procesie (`vendor/espectre/`, nie w repozytorium) |
 | WiDetect (autokorelacja mocy CSI) | Zhang i in., *WiDetect: Robust Motion Detection with a Statistical Electromagnetic Model*, ACM IMWUT 3(3), 2019, [doi:10.1145/3351280](https://doi.org/10.1145/3351280) | publikacja, bez kodu | własna implementacja |
 | Odchylenie RSSI | klasyczna metoda (np. Youssef i in., *Challenges: Device-free Passive Localization for Wireless Environments*, MobiCom 2007) | publikacja, bez kodu | własna implementacja |
+| Faza oczyszczona (PCA) | liniowa sanityzacja fazy: Qian i in., *PADS: Passive Detection of Moving Targets with Dynamic Speed using PHY Layer Information*, ICPADS 2014; osobny offset połówek pasma ESP32 to nasz pomiar (`docs/experiments.md`) | publikacja, bez kodu | własna implementacja (`lib/csi/parse.ts` `sanitizePhase`, `lib/csi/algorithms/phase.ts`) |

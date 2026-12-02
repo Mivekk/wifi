@@ -1,4 +1,7 @@
-# Nadajnik: tylko wysyła pakiety; niski packet rate (fair play, pasmo współdzielone)
+# Nadajnik: tylko wysyła pakiety; packet rate możliwie niski (fair play, pasmo współdzielone).
+# 200 pkt/s: decyzja zespołu 2026-12-02 („na razie działaj na 200”); jedna wartość dla wszystkich eksperymentów
+# (RnD-plan3 p. 3.10). Inną wartość daje RATE=N ./build_flash.sh sta (np. płytka C: RATE=10 albo RATE=50).
+# Dashboard: CSI_RATE musi mieć tę samą wartość (dashboard/.env.local).
 CONFIG_SHOULD_COLLECT_CSI=n
 CONFIG_PACKET_RATE=200
 
