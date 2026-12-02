@@ -650,3 +650,159 @@ Wszystkie trzy pliki ponownie sprawdziłem `--dry-run`: aplikują się czysto. F
   0,49 → 0,53), nagranie 1 i układ V bez zmian. Przy 11 punktach to w granicach szumu, ale do obserwacji.
 - **Do zrobienia:** długie nagranie pustej strefy, bo przy 8 s ciszy fałszywej obecności nie da się wiarygodnie
   zmierzyć; ewentualnie osobna wariancja odcisku dla wymiarów fazy, zanim wrócimy do fazy na mapie.
+
+## 2026-12-02 — Tempo zmian CSI: widmo zmian w czasie, rodzaj ruchu i źródła okresowe
+- **Hipotezy:**
+  1. Widmo zmian amplitudy w czasie odróżni chód od stania i pozwoli oszacować szybkość ruchu. Podstawa to model
+     „CSI-prędkość” z CARM (Wang i in., MobiCom 2015): ścieżka, której długość zmienia się z prędkością v, daje
+     oscylację amplitudy o częstotliwości f = v/λ (λ = 12,1 cm na kanale 13).
+  2. Okresowe źródło nieludzkie (wentylator, firanka) daje w widmie wąską linię o stałej częstotliwości, a człowiek nie.
+     Takie źródło da się więc rozpoznać i nie liczyć jako ruchu człowieka.
+- **Setup i dane:** wszystko offline (`pnpm activity <zrzut>`, ten sam kod co w dashboardzie):
+  - nagranie 2 (`data/dumps/2026-12-01T16-19-11-788Z.log`): jedno łącze po przekątnej strefy, firmware 20 MHz + 6 Mbit/s,
+    50 ramek/s, 12 punktów w 2 rundach, 2 kalibracje po 15 s;
+  - pomocniczo: nagranie 1 (`14-18-43`, stary firmware HT40 + legacy) i układ V (`17-11-39`, oba łącza);
+  - do pomiaru fałszywych „okresowych”: wszystkie 13 zrzutów, razem 112 min.
+- **Metoda** (`dashboard/lib/csi/activity.ts`, bez nowych zależności, FFT napisane od zera):
+  1. Znormalizowana amplituda minus średni profil typu ramki, na równej siatce czasu z zegara ESP32 (najbliższa ramka,
+     interpolacja tylko przy luce dłuższej niż 2 okresy). Okna liczone w czasie, siatka z `CSI_RATE` (50 albo 200).
+  2. Co 0,25 s: PCA (3 składowe) zmian podnośnych w oknie 3 s i widmo mocy (okno Hanna).
+  3. Energia ruchu w paśmie 0,3–10 Hz minus biały szum z pasma od 15 Hz do 0,9 częstotliwości Nyquista.
+     Próg z kalibracji pustej strefy jak w detektorze ruchu: mediana + 8·MAD.
+  4. Tempo = częstotliwość, poniżej której leży 80% nadwyżki energii nad szum. Prędkość zmiany długości ścieżki = tempo · λ.
+  5. Linie: widmo okna 4 s (suma podnośnych), uśrednione z czasem 3 s. Szczyt ≥ 6× ponad sąsiedztwo (±1,5 Hz),
+     stały w częstotliwości (±0,3 Hz) przez 5 s (przy ≥ 20× wystarczą 2 s), to źródło okresowe. Jego energię
+     zastępujemy tłem, a „reszta” to ruch nieokresowy.
+  6. Klasy: bezruch, ruch powolny (tempo < 2 Hz), ruch szybki (≥ 2 Hz) i źródło okresowe (wynik ≥ 1, reszta < 1,
+     stała linia). Histereza: wejście po 0,5 s, wyjście po 2 s poniżej 0,8.
+- **Odkrycie: w nagraniu 2 „dojście” z protokołu to w większości stanie.**
+  - Przebieg względem kliknięcia punktu (12 punktów): w czasie „dojścia” moc zmian 0–8 Hz jest −3…+4 dB względem
+    kalibracji, czyli tyle co w czasie stania.
+  - Wyraźny ruch (+5…+12 dB) kończy się zwykle 1–2 s przed kliknięciem i wraca 12–14 s po nim.
+  - Dashboard na żywo pokazał to samo: alarm ruchu włączał się 3–5 s przed kliknięciami.
+  - Wniosek: osoba w większości stała już w punkcie, gdy zaczynało się „dojście” (np. ktoś inny klikał, gdy doszła).
+    **Do potwierdzenia z zespołem.** Wcześniejsze „wykryte dojścia 3–5 z 12” mierzyły więc głównie okna stania.
+    Samo przejście między punktami jest dobrze widoczne.
+  - Etykiety do oceny:
+    - stanie: 5 s stania (pewne przy obu wyjaśnieniach);
+    - przejście: 12–18 s po kliknięciu, nie dalej niż do następnego kliknięcia. Wybrane po obejrzeniu danych (post hoc);
+    - pusto: kalibracja krzyżowa (próg z jednej 15-sekundowej kalibracji, test na drugiej i odwrotnie);
+    - dojście: etykieta z protokołu, tylko do porównania.
+- **Wyniki na nagraniu 2** (okna 3 s co 0,25 s, odsetek okien w każdej klasie):
+
+| Odcinek | Okien | bezruch | ruch powolny | ruch szybki | okresowe | Detektor ruchu: alarm |
+|---|---|---|---|---|---|---|
+| pusto (kalibracja krzyżowa) | 96 | 100% | 0% | 0% | 0% | 0% |
+| stanie | 88 | 80% | 18% | 2% | 0% | 27% |
+| dojście (protokół) | 88 | 73% | 11% | 16% | 0% | 31% |
+| przejście | 142 | 25% | 22% | 54% | 0% | 75% |
+
+| Ruch vs bezruch (zbalansowana trafność) | Tempo zmian | Detektor ruchu | AUC wyniku (tempo / detektor) |
+|---|---|---|---|
+| przejście vs stanie, runda 1 / runda 2 | 76% / 78% | 75% / 73% | 0,92 / 0,93 |
+| dojście (protokół) vs stanie | 53% | 52% | 0,63 / 0,65 |
+| przejście vs pusto | 88% | 87% | 0,97 / 0,96 |
+
+  - Pusta strefa: 0% okien z ruchem, najwyższy wynik 0,64 progu. Detektor ruchu: 0% alarmu, najwyżej 0,71.
+  - Opóźnienie: ruch po końcu stania wykryty w 12 z 12 przejść. Mediana o 0,2 s później niż detektor ruchu
+    (od 4,5 s wcześniej do 0,8 s później).
+  - Rodzaj ruchu, w oknach z ruchem: przejście to w 71% „ruch szybki”, stanie w 89% „ruch powolny” (razem 74%).
+    Tempo chodu: mediana 2,9 Hz ≈ 0,36 m/s zmiany długości ścieżki (kwartyle 2,1–4,1 Hz).
+  - Inne nagrania (przejście vs stanie, tempo zmian / detektor ruchu):
+    - nagranie 1 (stary firmware): 68% / 70%, rodzaj ruchu 85%, tempo chodu 4,1 Hz ≈ 0,50 m/s;
+    - układ V, łącze 1: 66% / 57%, rodzaj ruchu 78%;
+    - układ V, łącze 2 (martwy środek strefy, wpis wyżej): 50% / 56%.
+    Pusta strefa w układzie V się nie liczy: 2 z 3 kalibracji miały ruch (slowRatio 16–22 zamiast 1,8).
+- **Odporność: test syntetyczny.** Prawdziwe ramki pustej strefy (kalibracja 1, puszczana tam i z powrotem, bez skoków
+  na sklejeniach) plus syntetyczna ścieżka odbita od ruchomego obiektu: |H′ₖ| = |Hₖ|·|1 + a·e^{jθₖ(t)}|, nadmiarowe
+  opóźnienie 15 ns. Zmiana jest liczona w chwilach prawdziwych ramek. **To nie jest nagranie prawdziwego wentylatora.**
+  - Głośniejszy kanał (np. obce ESP32 na naszym kanale): biały szum dodany do ramek ciszy. Szum ×1,5 / ×2 / ×3 daje
+    0% / 0% / 0% fałszywego ruchu, tak jak detektor ruchu. Bez PCA przy ×3 było 15%. W pierwszej wersji (interpolacja
+    liniowa, bez PCA) szum ×2 dawał 43%, a ×3 89%.
+  - Wentylator: odbicie od obudowy przez cały czas, łopatki 40 s z rozpędzaniem przez 2 s. Długość ścieżki drga ±λ/4,
+    więc w widmie są linie f, 2f, 3f.
+
+| Wentylator (a = 0,4) | Detektor ruchu: alarm | Tempo zmian: okresowe (po 8 s) | Ruch człowieka (po 8 s) | Ruch człowieka (pierwsze 8 s) | Rozpoznany po |
+|---|---|---|---|---|---|
+| 1 Hz | 97% | 100% | 0% | 40% | 6,2 s |
+| 2,5 Hz | 63% | 100% | 0% | 65% | 6,7 s |
+| 4 Hz | 0% | 100% | 0% | 65% | 6,7 s |
+| 7 Hz | 0% | 100% | 0% | 60% | 6,7 s |
+| 11 Hz (ponad pasmem ruchu 10 Hz) | 0% | 0% (linia 87× wykryta, wynik < 1) | 0% | 0% | — |
+| 60 Hz (przy 50 ramkach/s alias przy nierównych odstępach) | 0% | 9% | 0% | 50% | 36 s |
+
+  - Wentylator, szczegóły:
+    - częstotliwość linii trafiona co do 0,01–0,02 Hz;
+    - przy a = 0,2 wentylator rzadko przekracza próg (okresowe 8–9% okien, reszta to bezruch) i nigdy nie daje
+      ruchu człowieka po ustaleniu linii;
+    - detektor ruchu nie widzi wentylatora ≥ 4 Hz, bo bloki po 5 ramek (100 ms) tłumią szybkie zmiany.
+      Tym samym słabo widzi szybkie składowe ruchu.
+  - Wentylator i człowiek naraz (wentylator 4 Hz, syntetyczny człowiek, oba a = 0,4):
+    - okna z człowiekiem to w 100% ruch człowieka (3 przebiegi);
+    - okna z samym wentylatorem to w 91–98% „okresowe”.
+  - Prawdziwe przejścia z dodanym wentylatorem: ruch człowieka w 71% okien (bez wentylatora 74%). Kolejne 25% to
+    „okresowe”, czyli okna, w których bez wentylatora był bezruch.
+  - Syntetyczny człowiek (losowa prędkość ścieżki 0,1–0,8 m/s): przy a = 0,4 wykryty po 2,0–2,2 s. Detektor ruchu:
+    po 3,8 s w 1 z 3 przebiegów, w 2 nie wykrył. Przy a = 0,1 żaden z nich go nie widzi.
+  - Prawdziwe dane, 112 min z ludźmi w hali: klasa „okresowe” w 0 z ~26,8 tys. kroków. Stabilna linia w 8 krokach
+    (0,03%): 1,7–1,8 Hz (rytm kroków) i 0,8 Hz.
+- **Koszt:** 0,8% jednego rdzenia przy 50 ramkach/s, 1,8% przy 200 ramkach/s (najdłuższe wywołanie ~20 ms).
+- **Odrzucone i nieudane próby:**
+  - Interpolacja liniowa na siatkę. Tłumi szum w wysokich częstotliwościach: biały szum w paśmie 15–22,5 Hz miał 0,66
+    poziomu z pasma ruchu, więc odejmowanie szumu było niedoszacowane (szum ×2 dawał 43% fałszywego ruchu).
+    Najbliższa ramka daje płaskie widmo szumu (0,94–1,02).
+  - Suma widm 51 podnośnych bez PCA. Trafność taka sama, ale szum ×3 dawał 15% fałszywego ruchu.
+    PCA (1, 2, 3 i 5 składowych): 74–78% w obu rundach, wybrane 3.
+  - Miara energia/szum zamiast odejmowania szumu: 59% / 72%, 21% ruchu w pustej strefie.
+  - Pasma bez najwolniejszych zmian (1–10 Hz i 2–12 Hz): 11% ruchu w pustej strefie. Wariant 2–12 Hz miał najlepszą
+    trafność (86% / 83%), ale reguła zapisana przed porównaniem (najlepsza runda 1 przy 0% w pustej strefie
+    i opóźnieniu ≤ +0,5 s) go wyklucza.
+  - Okna: 1 s (73% / 69%, 14% w pustej strefie), 2 s (73% / 77%), 4 s (78% / 82%, ale +0,5 s opóźnienia).
+    Wybrane 3 s: 76% / 78%, +0,2 s.
+  - Samo tempo (środek ciężkości widma) jako cecha chód vs stanie: AUC 0,53. Chód dodaje energię we wszystkich pasmach
+    do ~10 Hz, więc o tym, czy jest ruch, decyduje energia. Tempo pomaga dopiero w oknach z ruchem (szybki vs powolny).
+  - Próg linii 4× i 5 s bez szybkiej ścieżki dla wyrazistych linii: rytm kroków (~1,7 Hz) dawał stabilną linię
+    (wyrazistość 4,7–6,2×), a 4% okien „dojścia” wychodziło jako „okresowe”. Szczyty z ruchu człowieka dochodzą do 10×,
+    syntetyczny wentylator, przy którym detektor ruchu alarmuje, daje 30–90×.
+  - Pierwsze syntetyczne źródła (a ≤ 0,12) były niewidoczne. Normalizacja ramki usuwa wspólną część zmiany na wszystkich
+    podnośnych, więc liczy się tylko kształt zmiany. Potrzebne było nadmiarowe opóźnienie ścieżki i a = 0,1–0,4.
+  - Pierwsza wersja wentylatora włączała odbicie skokiem, co samo dawało szerokopasmowy impuls.
+    Teraz obudowa odbija przez cały czas, a łopatki się rozpędzają.
+- **Wnioski:**
+  - Hipoteza 1 potwierdzona częściowo:
+    - czy jest ruch: na poziomie okien trochę lepiej niż detektor ruchu (77% vs 74%), AUC równe;
+    - rodzaj ruchu: tempo odróżnia przejście od ruchu w miejscu w 74–85% okien z ruchem;
+    - szybkość: chód w tej strefie zmienia długość ścieżek z prędkością ~0,4–0,5 m/s;
+    - gestów w miejscu nie sprawdziliśmy, bo nie ma nagrania z takimi etykietami.
+  - Hipoteza 2 potwierdzona na danych syntetycznych:
+    - wentylator, który wywołuje alarm detektora ruchu, rozpoznany w 100% okien po 6–7 s;
+    - na 112 min prawdziwych danych 0 fałszywych „okresowych”;
+    - człowiek przy działającym wentylatorze nadal widoczny;
+    - przez pierwsze 6–7 s po włączeniu wentylator wygląda jak ruch.
+    **Wymaga nagrania prawdziwego wentylatora** (protokół niżej).
+- **Integracja w dashboardzie** (wyłącznie dopisana, detektor ruchu i jego alarm bez zmian):
+  - pole `activity` w `Tick`, analizator w silniku (kalibruje się razem z pozostałymi detektorami);
+  - kafel „Tempo zmian CSI” (`components/dashboard/activity.tsx`): klasa, tempo w Hz i m/s, linia okresowa
+    i spektrogram ostatnich 20 s. Gdy alarm ruchu zbiega się z klasą „okresowe”, kafel podpowiada, że alarm
+    najpewniej nie pochodzi od człowieka.
+  - Sprawdzone na drugim serwerze (port 3137) z odtwarzaniem nagrania: prawdziwa cisza, syntetyczny wentylator 4 Hz,
+    prawdziwe przejścia.
+    - Przy wentylatorze: „źródło okresowe, linia 4,0 Hz, 76–92× ponad tłem”, detektor ruchu „spokój”.
+    - Przy przejściach: „ruch szybki/powolny”, tempo np. 1,0 Hz ≈ 0,12 m/s.
+- **Protokół nagrania z wentylatorem** (do zrobienia; `pnpm activity <zrzut> --protocol` liczy z niego wszystkie miary,
+  `--rate` wykrywa się sam):
+  1. Wentylator ustawiony w strefie ~1 m od linii nadajnik–odbiornik, wyłączony. Operator z laptopem ≥ 2 m od płytek.
+  2. „Kalibruj pustą strefę”: 5 s na odejście, 60 s ciszy. Stoper od sygnału końca kalibracji.
+  3. Harmonogram:
+     - 0:00–0:30 pusto,
+     - 0:30–1:30 wentylator włączony, nikogo w strefie,
+     - 1:30–2:00 wentylator wyłączony, pusto,
+     - 2:00–2:30 chód tam i z powrotem przez strefę, przez linię płytek,
+     - 2:30–3:00 stanie nieruchomo w strefie,
+     - 3:00–3:30 gesty w miejscu (machanie ręką, skłony) bez kroków,
+     - 3:30–4:00 wyjście, pusto,
+     - 4:00–4:30 wentylator włączony, pusto,
+     - 4:30–5:00 wentylator nadal włączony i chód przez strefę,
+     - 5:00–5:30 wentylator wyłączony, pusto.
+  4. Od razu zrzut czarnej skrzynki (przycisk albo `POST /api/dump`; trzyma ostatnie 10 min).
+  5. Firanka albo zasłona na przeciągu: ten sam harmonogram z firanką zamiast wentylatora.

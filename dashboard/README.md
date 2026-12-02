@@ -64,6 +64,22 @@ Zmienne środowiskowe (opcjonalne):
     przerywany znacznik w lustrzanym miejscu. Pod mapą: masa rozkładu przy nadajniku, w połowie i przy odbiorniku,
   - **krzywa uczenia**: przy każdym nowym punkcie zapisujemy, gdzie model widział osobę, zanim go poznał
     (błąd w odległościach nadajnik–odbiornik), widoczna pod mapą i w czarnej skrzynce (zdarzenie `learned`).
+- `lib/csi/activity.ts`: **tempo zmian CSI**, czyli widmo zmian amplitudy w czasie (model „CSI-prędkość” z CARM:
+  ścieżka zmieniająca długość z prędkością v daje oscylację f = v/λ, λ = 12,1 cm):
+  - co 0,25 s: PCA (3 składowe) zmian podnośnych w oknie 3 s na równej siatce czasu z zegara ESP32 (okna w czasie,
+    siatka z `CSI_RATE`), widmo mocy, energia 0,3–10 Hz minus biały szum z pasma ≥ 15 Hz, próg z tej samej kalibracji,
+  - klasy: bezruch, ruch powolny (tempo < 2 Hz, np. poprawianie się w miejscu), ruch szybki (np. chód), **źródło
+    okresowe**: wąska linia widma stała w częstotliwości przez 5 s (wentylator, firanka); jej energię odejmujemy,
+    więc człowiek przy działającym wentylatorze nadal jest widoczny,
+  - tempo w Hz i jako prędkość zmiany długości ścieżki (m/s); kafel „Tempo zmian CSI” ze spektrogramem 20 s.
+    Alarm ruchu (detector.ts) się nie zmienia, a kafel podpowiada, gdy alarm zbiega się ze źródłem okresowym,
+  - nagranie 2: przejście vs stanie 77% okien (detektor ruchu 74%), pusta strefa 0%, chód ~0,36 m/s (2,9 Hz);
+    syntetyczny wentylator, przy którym detektor ruchu alarmuje, rozpoznany w 100% okien po 6–7 s, 0 fałszywych
+    „okresowych” na 112 min prawdziwych nagrań. Szczegóły, nieudane próby i protokół nagrania wentylatora:
+    `docs/experiments.md` (2026-12-02),
+  - `pnpm activity <zrzut> [--synthetic] [--variants] [--protocol] [--tx MAC] [--rate N]` (`scripts/activity.ts`):
+    macierz pomyłek, trafność, opóźnienie i pusta strefa (kalibracja krzyżowa) na nagraniu z etykietami, test
+    syntetyczny (wentylator, człowiek, głośniejszy kanał) i nagranie według protokołu z wentylatorem.
 - **Czarna skrzynka**: serwer trzyma ostatnie 10 min surowych linii CSI i zdarzeń (kalibracja, nauka punktów,
   włączenia/wyłączenia obecności i alarmu). `POST /api/dump` zapisuje je do `data/dumps/` (poza gitem).
 - `pnpm eval <plik>` (`scripts/evaluate.ts`): odtwarza zrzut czarnej skrzynki lub surowy zrzut z portu
@@ -135,5 +151,6 @@ Jeszcze niezrobione: procenty z kalibracji (`anomaly`, `p_present`, `p_moving` �
 | RuView Radar Lite | [x1958075990h-pixel/RuView_Radar_Lite](https://github.com/x1958075990h-pixel/RuView_Radar_Lite) (app.py) | MIT ([tekst](lib/csi/algorithms/ruview-lite.LICENSE)) | przeniesiony do TypeScript |
 | ESPectre: MVS | [francescopace/espectre](https://github.com/francescopace/espectre), tag 2.8.0, micro-espectre/src | GPL-3.0-only | tylko lokalnie, do testów: oryginalny kod w osobnym procesie (`vendor/espectre/`, nie w repozytorium) |
 | WiDetect (autokorelacja mocy CSI) | Zhang i in., *WiDetect: Robust Motion Detection with a Statistical Electromagnetic Model*, ACM IMWUT 3(3), 2019, [doi:10.1145/3351280](https://doi.org/10.1145/3351280) | publikacja, bez kodu | własna implementacja |
+| Tempo zmian CSI (model CSI-prędkość, PCA + widmo zmian; `lib/csi/activity.ts`) | Wang i in., *Understanding and Modeling of WiFi Signal Based Human Activity Recognition* (CARM), MobiCom 2015, [doi:10.1145/2789168.2790093](https://doi.org/10.1145/2789168.2790093) | publikacja, bez kodu | własna implementacja (także FFT), bez nowych zależności |
 | Odchylenie RSSI | klasyczna metoda (np. Youssef i in., *Challenges: Device-free Passive Localization for Wireless Environments*, MobiCom 2007) | publikacja, bez kodu | własna implementacja |
 | Faza oczyszczona (PCA) | liniowa sanityzacja fazy: Qian i in., *PADS: Passive Detection of Moving Targets with Dynamic Speed using PHY Layer Information*, ICPADS 2014; osobny offset połówek pasma ESP32 to nasz pomiar (`docs/experiments.md`) | publikacja, bez kodu | własna implementacja (`lib/csi/parse.ts` `sanitizePhase`, `lib/csi/algorithms/phase.ts`) |

@@ -3,6 +3,7 @@ import path from "node:path"
 
 import { ReadlineParser, SerialPort } from "serialport"
 
+import { ActivityAnalyzer, type ActivitySnapshot } from "./activity"
 import type { DecisionReason, DecisionState } from "./decision"
 import { frameType, parseCsiLine, type CsiFrame } from "./parse"
 import type { Localization } from "./localize"
@@ -159,6 +160,8 @@ export type Tick = {
       remainingS: number
     } | null
   }
+  /** tempo zmian CSI: widmo zmian w czasie, rodzaj ruchu i źródła okresowe (lib/csi/activity.ts) */
+  activity: ActivitySnapshot
   /** znormalizowane amplitudy ramek odebranych od ostatniego ticku */
   frames: number[][]
   /** wynik ruchu i obecności dla tych samych ramek */
@@ -205,6 +208,8 @@ export class CsiEngine {
   private pipe = createPipeline({ rate: RATE, txMac: FIXED_TX_MAC })
   /** do przeglądarki co RATE/50 ramkę, bo historia wykresów jest na 50 pkt/s */
   private chartStep = this.pipe.scaled(1)
+  /** tempo zmian CSI: widmo zmian w czasie, rodzaj ruchu i źródła okresowe (activity.ts) */
+  private activity = new ActivityAnalyzer({ rate: RATE })
   private last: CsiFrame | null = null
   private pendingFrames: number[][] = []
   private pendingScores: number[] = []
@@ -380,6 +385,7 @@ export class CsiEngine {
     this.calibrationUntil = now + CALIBRATION_MS
     this.stale = null
     this.pipe.calibrate(now, CALIBRATION_MS)
+    this.activity.calibrate(now, CALIBRATION_MS)
   }
 
   /** Uczy odcisk punktu mapy (x, y w 0..1): czas na dojście, potem pomiar w bezruchu. */
@@ -634,6 +640,7 @@ export class CsiEngine {
     this.ownTimes.push(now)
     this.ownTypes.push({ t: now, type: frameType(frame) })
     this.last = frame
+    this.activity.push(frame, now)
     if (this.chartCounter++ % this.chartStep === 0) {
       this.pendingFrames.push(Array.from(norm, round3))
       this.pendingScores.push(
@@ -887,6 +894,7 @@ export class CsiEngine {
           remainingS: Math.ceil(learning.remainingMs / 1000),
         },
       },
+      activity: this.activity.snapshot(this.last?.channel ?? null),
       frames: this.pendingFrames,
       scores: this.pendingScores,
       presenceScores: this.pendingPresence,
