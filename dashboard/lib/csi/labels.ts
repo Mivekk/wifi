@@ -22,7 +22,15 @@ export type LabelType = (typeof LABEL_TYPES)[number]
 
 export const POSITIONS = ["P0", "P1", "P2", "P3", "P4", "P5"] as const
 export const TRIAL_TYPES = ["stand", "pass"] as const
-export const INTERFERENCES = ["esp32-10pps", "esp32-50pps", "hotspot"] as const
+export const INTERFERENCES = [
+  "esp32-10pps",
+  "esp32-50pps",
+  "hotspot",
+  /** drgania (EXP-05): podpory odbiornika, podpory nadajnika, wibrujący przedmiot w strefie */
+  "drgania-odbiornik",
+  "drgania-nadajnik",
+  "wibracje-w-strefie",
+] as const
 
 export type LabelData = {
   position?: (typeof POSITIONS)[number]

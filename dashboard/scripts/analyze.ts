@@ -1,9 +1,13 @@
 // Analiza sesji pomiarowych (RnD-plan3 sekcja 7, ZMIANY-W-KODZIE 3.5).
 //
 //   pnpm analyze <katalog sesji> [<katalog sesji> ...] [--out <katalog>] [--source live|host|esp]
+//                [--exclude-trial N[,N...]] [--until-min M]
 //
 // Wynik: analysis/<EXP>/trials.csv, summary.md i timeline-<sesja>.svg (EXP z meta.json pierwszej sesji).
 // --source: z której serii liczyć metryki: zapisanej na żywo (stats.csv, domyślnie) albo odtworzonej (replay.ts).
+// --exclude-trial: numery prób do pominięcia (np. zakłócona próba); cały ich odcinek [trial_start, trial_end]
+//   wypada też z liczenia pustej strefy. Wykluczenia są wypisane w summary.md.
+// --until-min: analiza tylko M minut od końca pierwszej kalibracji w sesji (np. zakłócona końcówka EXP-03).
 //
 // Definicje:
 // - detected_enter: decyzja INTRUSION w którejkolwiek chwili [enter, exit] (dla prób `pass` to wynik próby);
@@ -27,8 +31,11 @@ import {
 } from "../lib/csi/replay"
 import { auc, dPrime, formatRatio, mean, ruleOfThree } from "../lib/csi/stats"
 
-/** Margines wokół wejścia i wyjścia (ogon alarmu ruchu ~4 s, obecności ~3 s, ruchy operatora). */
-const MARGIN_MS = 5000
+/**
+ * Margines wokół wejścia i wyjścia. Alarm gaśnie ~8 s po wyjściu (ruch ~4 s ciszy + decyzja 3 s; EXP-01 2026-12-02),
+ * więc przy 5 s ogon próby wpadał do pustej strefy jako „czas z alarmem”.
+ */
+const MARGIN_MS = 10_000
 const HOLD_SKIP_MS = 5000
 const CONFIRM_SWEEP = [1, 2, 3, 5]
 
@@ -38,7 +45,11 @@ const opt = (name: string) => {
   return i >= 0 ? args[i + 1] : undefined
 }
 const dirs = args.filter(
-  (a, i) => !a.startsWith("--") && !["--out", "--source"].includes(args[i - 1])
+  (a, i) =>
+    !a.startsWith("--") &&
+    !["--out", "--source", "--exclude-trial", "--until-min"].includes(
+      args[i - 1]
+    )
 )
 if (!dirs.length) {
   console.error(
@@ -47,6 +58,10 @@ if (!dirs.length) {
   process.exit(1)
 }
 const source = (opt("--source") ?? "live") as "live" | "host" | "esp"
+const untilMin = opt("--until-min") ? Number(opt("--until-min")) : null
+const excludedTrials = new Set(
+  (opt("--exclude-trial") ?? "").split(",").filter(Boolean).map(Number)
+)
 
 type Trial = {
   session: string
@@ -69,6 +84,10 @@ type Analysed = {
   trials: Trial[]
   interference: Window[]
   foreign: Window[]
+  /** odcinki prób z --exclude-trial */
+  excluded: Window[]
+  /** wyłączone z pustej strefy: obca osoba, pominięte próby, czas przed kalibracją w sesji */
+  blocked: Window[]
   emptyMask: boolean[]
   replay: { host: Mismatch; esp: Mismatch }
 }
@@ -250,6 +269,8 @@ type TrialResult = Trial & {
   maxMotion: number | null
   falseAlarms: number
   alarmS: number
+  /** alarm trwał już tuż przed wejściem: próba nie mówi nic o wykryciu (np. alarm zablokowany od dawna) */
+  alarmBeforeEnter: boolean | null
 }
 
 function evaluateTrial(t: Trial, series: SeriesRow[]): TrialResult {
@@ -267,6 +288,7 @@ function evaluateTrial(t: Trial, series: SeriesRow[]): TrialResult {
     maxMotion: null,
     falseAlarms: 0,
     alarmS: 0,
+    alarmBeforeEnter: null,
   }
   // pusty odcinek próby: od startu do wejścia − margines (albo cała próba w P0)
   const quietTo = t.enterMs !== null ? t.enterMs - MARGIN_MS : (t.endMs ?? exit)
@@ -276,6 +298,8 @@ function evaluateTrial(t: Trial, series: SeriesRow[]): TrialResult {
     (i) => quiet.has(series[i]) && series[i].armed
   )
   if (t.enterMs === null) return res
+  const before = series.filter((r) => r.hostMs < t.enterMs!).at(-1)
+  res.alarmBeforeEnter = before ? before.decision === "INTRUSION" : null
   const occ = inRange(t.enterMs, exit)
   const first = occ.find((r) => r.decision === "INTRUSION")
   res.detectedEnter = !!first
@@ -307,18 +331,43 @@ const analysed: Analysed[] = dirs.map((dir) => {
   const calDone =
     session.events.find((e) => e.type === "calibration_done")?.hostMs ??
     Infinity
-  const series =
+  const full =
     source === "live" ? session.stats : source === "host" ? host : esp
-  const trials = trialsOf(session)
+  const cutMs =
+    untilMin !== null && calDone < Infinity
+      ? calDone + untilMin * 60_000
+      : Infinity
+  const series = full.filter((r) => r.hostMs <= cutMs)
+  if (cutMs < Infinity)
+    session.events = session.events.filter((e) => e.hostMs <= cutMs)
+  const all = trialsOf(session)
+  const trials = all.filter((t) => !excludedTrials.has(t.trial ?? -1))
+  const excluded: Window[] = all
+    .filter((t) => excludedTrials.has(t.trial ?? -1))
+    .map((t) => ({
+      from: t.startMs,
+      to: t.endMs ?? (t.exitMs ?? t.enterMs ?? t.startMs) + MARGIN_MS,
+      kind: `próba ${t.trial}`,
+    }))
   const foreign = windows(
     session,
     "foreign_person_start",
     "foreign_person_stop"
   )
+  // Przed pierwszą kalibracją w sesji silnik działa na kalibracji sprzed sesji (EXP-01 02:43: zablokowany alarm
+  // z poprzedniej kalibracji liczył się jako fałszywy), więc ten odcinek nie jest pustą strefą.
+  const blocked: Window[] = [
+    ...foreign,
+    ...excluded,
+    ...(calDone < Infinity
+      ? [{ from: -Infinity, to: calDone, kind: "przed kalibracją w sesji" }]
+      : []),
+  ]
   return {
     session,
     series,
     trials,
+    excluded,
     interference: windows(
       session,
       "interference_start",
@@ -326,7 +375,8 @@ const analysed: Analysed[] = dirs.map((dir) => {
       "interference"
     ),
     foreign,
-    emptyMask: emptyMaskOf(series, trials, foreign),
+    blocked,
+    emptyMask: emptyMaskOf(series, trials, blocked),
     replay: {
       host: compare(session.stats, host, calDone),
       esp: compare(session.stats, esp, calDone),
@@ -365,6 +415,7 @@ const header = [
   "min_p_present_hold",
   "max_p_moving_enter",
   "false_alarm_count",
+  "alarm_before_enter",
   "alarm_s",
 ]
 const cell = (v: unknown) =>
@@ -402,6 +453,7 @@ writeFileSync(
         null,
         null,
         r.falseAlarms,
+        r.alarmBeforeEnter,
         r.alarmS,
       ]
         .map(cell)
@@ -442,29 +494,41 @@ for (const a of analysed)
       `\n> Sesja \`${a.session.id}\` nie ma kalibracji w nagraniu: odtworzenie nie odtworzy wyniku na żywo.`
     )
 
+if (untilMin !== null)
+  p(
+    `\n> Analiza przycięta do ${untilMin} min od końca pierwszej kalibracji w sesji (\`--until-min\`).`
+  )
+for (const a of analysed)
+  if (a.excluded.length)
+    p(
+      `\n> Pominięte (\`--exclude-trial\`) w \`${a.session.id}\`: ${a.excluded.map((w) => w.kind).join(", ")}; ich odcinki nie liczą się też jako pusta strefa.`
+    )
+
 // Czułość
 p("\n## Czułość na pozycję\n")
 p(
-  "| Pozycja | typ | wykryte wejście | alarm trwa przy staniu (od +5 s) | opóźnienie mediana / maks. (s) |"
+  "| Pozycja | typ | wykryte wejście | alarm trwa przy staniu (od +5 s) | opóźnienie mediana / maks. (s) | nieoceniane: alarm trwał przed wejściem |"
 )
-p("|---|---|---|---|---|")
+p("|---|---|---|---|---|---|")
 const groups = new Map<string, TrialResult[]>()
 for (const r of results.filter((r) => r.enterMs !== null)) {
   const key = `${r.position}|${r.trialType}`
   groups.set(key, [...(groups.get(key) ?? []), r])
 }
-for (const [key, rs] of [...groups].sort()) {
+for (const [key, all] of [...groups].sort()) {
   const [pos, type] = key.split("|")
+  // próba z alarmem już przed wejściem nie sprawdza wykrycia
+  const rs = all.filter((r) => !r.alarmBeforeEnter)
   const enter = rs.filter((r) => r.detectedEnter).length
   const holdRs = rs.filter((r) => r.detectedHold !== null)
   const hold = holdRs.filter((r) => r.detectedHold).length
   const lat = rs.flatMap((r) => (r.latencyS === null ? [] : [r.latencyS]))
   p(
-    `| ${pos} | ${type} | ${formatRatio(enter, rs.length)} | ${type === "stand" ? formatRatio(hold, holdRs.length) : "—"} | ${lat.length ? `${f(median(lat), 1)} / ${f(Math.max(...lat), 1)}` : "—"} |`
+    `| ${pos} | ${type} | ${formatRatio(enter, rs.length)} | ${type === "stand" ? formatRatio(hold, holdRs.length) : "—"} | ${lat.length ? `${f(median(lat), 1)} / ${f(Math.max(...lat), 1)}` : "—"} | ${all.length - rs.length}/${all.length} |`
   )
 }
 const passes = results.filter(
-  (r) => r.trialType === "pass" && r.enterMs !== null
+  (r) => r.trialType === "pass" && r.enterMs !== null && !r.alarmBeforeEnter
 )
 if (passes.length)
   p(
@@ -477,14 +541,16 @@ p(
 // Fałszywe alarmy
 p("\n## Fałszywe alarmy (pusta strefa)\n")
 p(
-  "| Warunek | czas pustej strefy | alarmy | na godzinę | górna granica 95% przy 0 |"
+  "| Warunek | czas pustej strefy | alarmy (włączenia) | na godzinę | górna granica 95% przy 0 | czas z alarmem |"
 )
-p("|---|---|---|---|---|")
+p("|---|---|---|---|---|---|")
 const conditions = new Set<string>(["brak"])
+const stuckAlarm: string[] = []
 for (const a of analysed) for (const w of a.interference) conditions.add(w.kind)
 for (const cond of conditions) {
   let hours = 0
   let count = 0
+  let alarmH = 0
   for (const a of analysed) {
     const inCond = (i: number) => {
       const w = a.interference.find((w) => inside(a.series[i].hostMs, w))
@@ -493,9 +559,15 @@ for (const cond of conditions) {
     const mask = (i: number) => a.emptyMask[i] && inCond(i)
     hours += durationH(a.series, mask)
     count += onsets(a.series, mask)
+    alarmH += durationH(
+      a.series,
+      (i) => mask(i) && a.series[i].decision === "INTRUSION"
+    )
   }
+  const alarmPct = hours > 0 ? (100 * alarmH) / hours : NaN
+  if (alarmPct > 20) stuckAlarm.push(`${cond}: ${f(alarmPct, 0)}%`)
   p(
-    `| zakłócenie: ${cond} | ${f(hours * 60, 1)} min | ${count} | ${f(hours > 0 ? count / hours : NaN, 1)} | ${count === 0 ? f(ruleOfThree(hours), 1) : "—"} |`
+    `| zakłócenie: ${cond} | ${f(hours * 60, 1)} min | ${count} | ${f(hours > 0 ? count / hours : NaN, 1)} | ${count === 0 ? f(ruleOfThree(hours), 1) : "—"} | ${f(alarmPct, 0)}% |`
   )
 }
 {
@@ -514,6 +586,14 @@ for (const cond of conditions) {
       `| obca osoba w pobliżu (osobno) | ${f(hours * 60, 1)} min | ${count} | ${f(count / hours, 1)} | — |`
     )
 }
+
+p(
+  "\nAlarmy liczymy jako włączenia (CLEAR → INTRUSION). Alarm, który się nie wyłącza, daje mało włączeń, dlatego podajemy też czas z alarmem."
+)
+if (stuckAlarm.length)
+  p(
+    `\n> **Uwaga: alarm trwał przez dużą część pustej strefy (${stuckAlarm.join(", ")}).** Wyniki czułości są wtedy niewiarygodne: próby z alarmem już przed wejściem nie są liczone (kolumna „nieoceniane”).`
+  )
 
 // Separowalność
 p("\n## Separowalność wyniku obecności (niezależnie od progu)\n")
@@ -569,14 +649,14 @@ for (const c of CONFIRM_SWEEP) {
   let fa = 0
   for (const a of analysed) {
     const s = redecide(a.series, c)
-    const mask = emptyMaskOf(s, a.trials, a.foreign)
+    const mask = emptyMaskOf(s, a.trials, a.blocked)
     const noInterf = (i: number) =>
       mask[i] && !a.interference.some((w) => inside(s[i].hostMs, w))
     hours += durationH(s, noInterf)
     fa += onsets(s, noInterf)
   }
-  const ent = rs.filter((r) => r.enterMs !== null)
-  const hold = rs.filter((r) => r.detectedHold !== null)
+  const ent = rs.filter((r) => r.enterMs !== null && !r.alarmBeforeEnter)
+  const hold = ent.filter((r) => r.detectedHold !== null)
   const pass = ent.filter((r) => r.trialType === "pass")
   const lat = ent.flatMap((r) => (r.latencyS === null ? [] : [r.latencyS]))
   p(
