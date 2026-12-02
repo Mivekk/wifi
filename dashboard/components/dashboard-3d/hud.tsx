@@ -18,7 +18,7 @@ import { cn } from "@/lib/utils"
 import { describePosition, MIN_CONFIDENCE } from "@/lib/csi/zone"
 
 // Nakładka na scenę 3D: stan systemu, wyniki detektorów i te same akcje co w klasycznym widoku (kalibracja,
-// nauka mapy), przełącznik sylwetki i alert, gdy ktoś jest między rogatkami (linia łącza czerwona).
+// nauka mapy), przełącznik sylwetki i alert „wykryto przekroczenie”, gdy linia łącza jest czerwona.
 // Reszta ekranu przepuszcza kliknięcia do sceny (obrót kamery).
 
 const KINDS: Record<ActivityKind, string> = {
@@ -107,12 +107,6 @@ export function Hud({
               ? ` · ${scene.fps} fps${scene.quality > 0 ? ` (jakość obniżona ${scene.quality}/${scene.levels - 1})` : ""}`
               : ""}
           </span>
-          {scene?.software && (
-            <span className="text-amber-300">
-              przeglądarka rysuje bez GPU ({scene.gpu}): włącz akcelerację
-              sprzętową, inaczej scena będzie się cięła
-            </span>
-          )}
         </div>
         <div className="pointer-events-auto flex flex-wrap items-center gap-2">
           <label className="mr-2 flex cursor-pointer items-center gap-2 select-none">
@@ -196,7 +190,7 @@ export function Hud({
         {error && <p className="text-center text-xs text-amber-400">{error}</p>}
       </div>
 
-      {link === "intrusion" && <IntrusionAlert tick={tick} />}
+      {link === "intrusion" && <IntrusionAlert />}
 
       <footer className="flex flex-col items-start justify-between gap-6 md:flex-row md:items-end">
         <section className="flex w-full max-w-sm flex-col gap-3 pb-10">
@@ -387,45 +381,30 @@ function Legend({ swatch, text }: { swatch: string; text: string }) {
 }
 
 /**
- * Alert na środku u góry, gdy decyzja to INTRUSION (linia łącza czerwona): sygnalizator przejazdowy z dwiema
- * migającymi na przemian lampami, znak ostrzegawczy i podpis.
+ * Alert na środku u góry, gdy decyzja to INTRUSION (linia łącza czerwona): same migające na przemian lampy
+ * sygnalizatora przejazdowego i napis pod nimi, bez karty i ramki.
  */
-function IntrusionAlert({ tick }: { tick: Tick | null }) {
-  const reason = tick?.decision.reason
-  const estimate = tick?.presence.estimate ?? null
-  const where =
-    estimate && estimate.confidence >= MIN_CONFIDENCE
-      ? ` · ${describePosition(estimate, estimate.ambiguous)}`
-      : ""
+function IntrusionAlert() {
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-[13%] flex justify-center px-4">
-      <div
-        role="alert"
-        className="flex animate-in items-center gap-4 rounded-2xl border border-red-500/50 bg-black/85 px-5 py-4 duration-300 zoom-in-95 fade-in md:gap-6 md:px-7"
-      >
-        <CrossingLights />
-        <WarningSign />
-        <div className="flex flex-col gap-1">
-          <span className="font-sans text-lg font-semibold tracking-tight text-red-400 uppercase md:text-2xl">
-            Wykryto kogoś między rogatkami
-          </span>
-          <span className="text-xs text-white/60">
-            {reason === "motion" ? "wykryty ruch" : "wykryta obecność"}
-            {where}
-          </span>
-        </div>
-      </div>
+    <div
+      role="alert"
+      className="pointer-events-none absolute inset-x-0 top-[11%] flex animate-in flex-col items-center gap-3 px-4 duration-300 fade-in"
+    >
+      <CrossingLights />
+      <span className="text-center font-sans text-2xl font-semibold tracking-[0.18em] text-red-500 uppercase md:text-3xl">
+        Wykryto przekroczenie
+      </span>
     </div>
   )
 }
 
-/** Sygnalizator przejazdowy: dwie czerwone lampy z daszkami, migające na przemian (1 Hz). */
+/** Dwie czerwone lampy z daszkami, migające na przemian (1 Hz) jak na sygnalizatorze przejazdowym. */
 function CrossingLights() {
   const id = React.useId()
   return (
     <svg
-      viewBox="0 0 120 60"
-      className="h-12 w-auto shrink-0 md:h-14"
+      viewBox="0 0 120 52"
+      className="h-14 w-auto shrink-0 md:h-20"
       aria-hidden
     >
       <defs>
@@ -435,26 +414,16 @@ function CrossingLights() {
           <stop offset="1" stopColor="#991b1b" />
         </radialGradient>
       </defs>
-      <rect
-        x="3"
-        y="12"
-        width="114"
-        height="44"
-        rx="22"
-        fill="#0a0a0a"
-        stroke="#3f3f46"
-        strokeWidth="2"
-      />
-      {[32, 88].map((cx, i) => (
+      {[30, 90].map((cx, i) => (
         <g key={cx}>
           <path
-            d={`M ${cx - 18} 30 A 18 18 0 0 1 ${cx + 18} 30`}
+            d={`M ${cx - 21} 25 A 21 21 0 0 1 ${cx + 21} 25`}
             fill="none"
             stroke="#52525b"
             strokeWidth="3"
           />
-          <circle cx={cx} cy="34" r="14" fill="#3b0d0d" />
-          <circle cx={cx} cy="34" r="14" fill={`url(#${id}-lamp)`}>
+          <circle cx={cx} cy="30" r="17" fill="#3b0d0d" />
+          <circle cx={cx} cy="30" r="17" fill={`url(#${id}-lamp)`}>
             <animate
               attributeName="opacity"
               values="1;0.06"
@@ -467,27 +436,6 @@ function CrossingLights() {
           </circle>
         </g>
       ))}
-    </svg>
-  )
-}
-
-/** Znak ostrzegawczy (jak A-30 „inne niebezpieczeństwo”): żółty trójkąt z czerwoną obwódką i wykrzyknikiem. */
-function WarningSign() {
-  return (
-    <svg
-      viewBox="0 0 64 58"
-      className="h-12 w-auto shrink-0 md:h-14"
-      aria-hidden
-    >
-      <path
-        d="M32 5 L59 52 Q60.5 55 57 55 L7 55 Q3.5 55 5 52 Z"
-        fill="#facc15"
-        stroke="#dc2626"
-        strokeWidth="6"
-        strokeLinejoin="round"
-      />
-      <rect x="29" y="20" width="6" height="19" rx="3" fill="#0a0a0a" />
-      <circle cx="32" cy="46" r="3.5" fill="#0a0a0a" />
     </svg>
   )
 }

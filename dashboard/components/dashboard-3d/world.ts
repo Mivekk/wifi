@@ -56,14 +56,12 @@ const SLOW_FRAME_MS = 24
 /** WebGL bez GPU: renderer programowy w przeglądarce albo w sterowniku Mesa */
 const SOFTWARE_RENDERER = /swiftshader|llvmpipe|softpipe|software|basic render/i
 
-/** Co sekundę: płynność i na czym rysuje przeglądarka (do HUD). */
+/** Co sekundę: płynność sceny (do HUD). */
 export type SceneStats = {
   fps: number
   /** indeks w QUALITY (0 = najwyższa) i liczba poziomów */
   quality: number
   levels: number
-  gpu: string
-  software: boolean
 }
 
 const COLORS = {
@@ -215,15 +213,13 @@ export class World {
   private homing = false
   private quality: number
   private readonly fixedQuality: boolean
-  private readonly gpu: string
-  private readonly software: boolean
   private readonly onStats?: (stats: SceneStats) => void
   /** suma odstępów klatek i ich liczba w bieżącym oknie pomiaru (1 s) */
   private perf = { sum: 0, n: 0 }
 
   /**
    * `quality`: indeks w QUALITY wymuszający poziom (bez niego scena dobiera go sama),
-   * `onStats`: co sekundę płynność i nazwa układu, który rysuje.
+   * `onStats`: co sekundę płynność sceny.
    */
   constructor(
     host: HTMLElement,
@@ -235,14 +231,16 @@ export class World {
     const last = QUALITY.length - 1
     this.quality = clamp(Math.round(options.quality ?? 0), 0, last)
     let renderer = createRenderer(this.quality < last)
-    this.gpu = rendererName(renderer)
-    this.software = SOFTWARE_RENDERER.test(this.gpu)
-    if (this.software) {
-      // bez GPU każdy piksel liczy procesor: bez MSAA i od razu najniższa rozdzielczość
+    const gpu = rendererName(renderer)
+    if (SOFTWARE_RENDERER.test(gpu)) {
+      // bez GPU każdy piksel liczy procesor: bez MSAA i od razu najniższa rozdzielczość (bez ostrzeżenia w HUD)
       if (!this.fixedQuality) this.quality = last
       renderer.dispose()
       renderer.forceContextLoss()
       renderer = createRenderer(false)
+      console.info(
+        `[widok 3D] przeglądarka rysuje bez GPU (${gpu}): najniższa jakość; płynniej będzie z akceleracją sprzętową`
+      )
     }
     this.renderer = renderer
     host.appendChild(this.renderer.domElement)
@@ -430,8 +428,6 @@ export class World {
       fps: Math.round(1000 / average),
       quality: this.quality,
       levels: QUALITY.length,
-      gpu: this.gpu,
-      software: this.software,
     })
     if (
       this.fixedQuality ||

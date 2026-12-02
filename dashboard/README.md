@@ -33,9 +33,8 @@ klasycznego widoku). Nie ma w niej nowych detektorów, rysuje paczki `Tick` z `/
 - **Łącze**: jedna płaska linia między płytkami, która tylko zmienia kolor (`linkState` w `state.ts`): zielona =
   przejazd wolny, bursztynowa = detektor coś widzi, a decyzja czeka na potwierdzenie (1 s), czerwona = ktoś między
   rogatkami (decyzja INTRUSION), biała = brak alertu pociągu, szara = brak danych albo kalibracja.
-- **Alert**: gdy linia jest czerwona, u góry ekranu pojawia się sygnalizator przejazdowy z dwiema lampami migającymi
-  na przemian, znak ostrzegawczy i podpis „Wykryto kogoś między rogatkami” z powodem (ruch albo obecność)
-  i opisem miejsca.
+- **Alert**: gdy linia jest czerwona, na środku u góry ekranu migają na przemian dwie czerwone lampy sygnalizatora
+  przejazdowego, a pod nimi jest napis „WYKRYTO PRZEKROCZENIE” (bez karty i ramki).
 - **Człowiek** (przełącznik „sylwetka” w HUD, zapamiętany w przeglądarce): niebieski „sieciowy” model (proceduralny,
   bez plików z zewnątrz, więc bez licencji modelu) pojawia się,
   gdy działa detektor obecności albo ruchu, w miejscu estymaty z lokalizacji (tej samej co na mapie 2D), z pewnością
@@ -50,7 +49,7 @@ klasycznego widoku). Nie ma w niej nowych detektorów, rysuje paczki `Tick` z `/
   Pomiar na laptopie zespołu (Intel Iris Xe): cała klatka z logiką i etykietami ~2 ms przy 1024×768. Rozdzielczość
   płótna ogranicza budżet pikseli (2 mln), krawędzie wygładza MSAA płótna, a gdy średnia klatka z 1 s przekracza
   24 ms, scena sama zmniejsza rozdzielczość. Przeglądarka bez akceleracji GPU (SwiftShader, llvmpipe) dostaje od razu
-  najniższy poziom i ostrzeżenie w HUD; tam też widać licznik fps. `/3d?q=1` … `/3d?q=3` wymusza poziom (3 = najlżejszy).
+  najniższy poziom (informacja tylko w konsoli przeglądarki); licznik fps jest w górnym pasku HUD. `/3d?q=1` … `/3d?q=3` wymusza poziom (3 = najlżejszy).
 - **Symulacja**: `/3d?sim` (albo `/3d?sim=14`: od 14. sekundy) odgrywa 44-sekundowy scenariusz syntetyczny bez płytek
   (wejście na przejazd, stanie na linii łącza, stanie przy nadajniku z lustrem przy odbiorniku, zejście) z plakietką
   „symulacja”. Służy tylko do podglądu sceny, to nie są pomiary.
