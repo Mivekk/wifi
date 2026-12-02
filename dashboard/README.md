@@ -18,6 +18,36 @@ Zmienne środowiskowe (opcjonalne):
 | `CSI_BAUD` | `921600` | prędkość UART (jak w `firmware/sdkconfig.common`) |
 | `CSI_TX_MAC` | — | MAC nadajnika; bez niej serwer blokuje się na pierwszym nadawcy, od którego przyjdzie 20 ramek |
 
+## Widok 3D (`/3d`)
+
+Pełnoekranowa, czarna wizualizacja tych samych wyników: http://localhost:3000/3d (link „Widok 3D” w nagłówku
+klasycznego widoku). Nie ma w niej nowych detektorów, rysuje paczki `Tick` z `/api/csi` (`components/dashboard-3d/`).
+
+- **Płytki**: nadajnik i odbiornik jako kule na wysokości 0,9 m, w miejscach z `lib/csi/zone.ts`. Bok mapy strefy
+  to 4 m, więc łącze ma ~3,4 m (punkty trasy „przy płytce” wypadają ~0,5 m od niej, jak P2/P3 w sesjach).
+- **Łącze**: 52 nici, po jednej na podnośną CSI, w elipsoidzie pierwszej strefy Fresnela (promień z λ kanału, jak
+  w tabeli Fresnela). Alarm detektora ruchu (całe łącze) rozkołysuje wiązkę na czerwono, a fale rozchodzą się od
+  miejsca, w którym rozkład pozycji ma masę przy linii. Obecność wybrzusza nici na niebiesko. Siłę obu efektów daje
+  detektor, a z CSI bierzemy tylko to, które podnośne reagują mocniej (odchyłka `frames` od `baseline`
+  i zmienność między ramkami). Kropki lecące od TX do RX to paczki (1 na 5 ramek); gdy nadajnik milczy, strumień staje.
+- **Człowiek**: niebieski „sieciowy” model (proceduralny, bez plików z zewnątrz, więc bez licencji modelu) pojawia się,
+  gdy działa detektor obecności albo ruchu, w miejscu estymaty z lokalizacji (tej samej co na mapie 2D), z pewnością
+  w podpisie. Gdy model nie odróżnia miejsc lustrzanych (`estimate.ambiguous`), stoją tam przezroczyste sylwetki
+  „albo tu?”. Sylwetka idzie, gdy estymata się przesuwa, a przy alarmie ruchu bez przesunięcia drepcze w miejscu.
+- **Podłoga**: kropki to rozkład pozycji (25 × 25); przy pustej strefie szary, blady podgląd modelu.
+- **HUD**: stan decyzji (`decision`), opis pozycji, wyniki ruchu i obecności względem progu, tempo zmian CSI;
+  kalibracja i nauka mapy jak w widoku 2D. Mysz: obrót i zoom, dwuklik wraca do widoku startowego; po 8 s bez ruchu
+  kamera powoli się kołysze.
+- **Wydajność**: scena rysuje się wprost na płótno, bez post-processingu. Pierwsze wersje (poświata UnrealBloom
+  i MSAA 4× na buforze HalfFloat, bufor ×2 na ekranie HiDPI) cięły się w przeglądarce zespołu, a poświata była za mocna.
+  Pomiar na laptopie zespołu (Intel Iris Xe): cała klatka z logiką i etykietami ~2 ms przy 1024×768. Rozdzielczość
+  płótna ogranicza budżet pikseli (2 mln), krawędzie wygładza MSAA płótna, a gdy średnia klatka z 1 s przekracza
+  24 ms, scena sama zmniejsza rozdzielczość. Przeglądarka bez akceleracji GPU (SwiftShader, llvmpipe) dostaje od razu
+  najniższy poziom i ostrzeżenie w HUD; tam też widać licznik fps. `/3d?q=1` … `/3d?q=3` wymusza poziom (3 = najlżejszy).
+- **Symulacja**: `/3d?sim` (albo `/3d?sim=14`: od 14. sekundy) odgrywa 44-sekundowy scenariusz syntetyczny bez płytek
+  (wejście, stanie na linii, stanie przy nadajniku z lustrem przy odbiorniku, wyjście) z plakietką „symulacja”.
+  Służy tylko do podglądu sceny, to nie są pomiary.
+
 ## Jak to działa
 
 - `lib/csi/engine.ts`: jeden proces czyta port szeregowy (`serialport`) i:
@@ -142,6 +172,8 @@ Jeszcze niezrobione: procenty z kalibracji (`anomaly`, `p_present`, `p_moving` �
 | [next-themes](https://github.com/pacocoursey/next-themes) | MIT |
 | [node-serialport](https://github.com/serialport/node-serialport) | MIT |
 | [tsx](https://github.com/privatenumber/tsx) (dev, `pnpm eval`) | MIT |
+| [three.js](https://github.com/mrdoob/three.js) (widok 3D: scena, OrbitControls, etykiety CSS2D) | MIT |
+| [@types/three](https://github.com/DefinitelyTyped/DefinitelyTyped) (dev) | MIT |
 
 ### Algorytmy porównawcze (źródła i licencje)
 

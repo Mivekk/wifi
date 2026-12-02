@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
 import {
   ActivityIcon,
   PersonStandingIcon,
@@ -11,6 +12,7 @@ import {
 } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
+import { buttonVariants } from "@/components/ui/button"
 import {
   Card,
   CardContent,
@@ -76,6 +78,12 @@ export function Dashboard() {
             {connected ? "połączono" : (status?.error ?? "brak połączenia")}
           </Badge>
           <CalibrateButton status={status} connected={connected && !noData} />
+          <Link
+            href="/3d"
+            className={buttonVariants({ size: "sm", variant: "ghost" })}
+          >
+            Widok 3D
+          </Link>
         </div>
       </header>
 
