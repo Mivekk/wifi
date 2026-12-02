@@ -41,9 +41,9 @@ klasycznego widoku). Nie ma w niej nowych detektorów, rysuje paczki `Tick` z `/
   w podpisie. Gdy model nie odróżnia miejsc lustrzanych (`estimate.ambiguous`), stoją tam przezroczyste sylwetki
   „albo tu?”. Sylwetka idzie, gdy estymata się przesuwa, a przy alarmie ruchu bez przesunięcia drepcze w miejscu.
 - **Podłoga**: kropki to rozkład pozycji (25 × 25); przy pustej strefie szary, blady podgląd modelu.
-- **HUD**: stan decyzji (`decision`: przejazd wolny / obiekt na przejeździe / brak alertu pociągu), opis pozycji,
-  wyniki ruchu i obecności względem progu, tempo zmian CSI; kalibracja i nauka mapy jak w widoku 2D. Mysz: obrót
-  i zoom, dwuklik wraca do widoku startowego; po 8 s bez ruchu kamera powoli się kołysze.
+- **HUD**: w lewym dolnym rogu same metryki: ruch i obecność względem progu (obecność tylko z włączoną sylwetką)
+  oraz tempo zmian CSI; u góry kalibracja i nauka mapy jak w widoku 2D. Mysz: obrót i zoom, dwuklik wraca
+  do widoku startowego; po 8 s bez ruchu kamera powoli się kołysze.
 - **Wydajność**: scena rysuje się wprost na płótno, bez post-processingu. Pierwsze wersje (poświata UnrealBloom
   i MSAA 4× na buforze HalfFloat, bufor ×2 na ekranie HiDPI) cięły się w przeglądarce zespołu, a poświata była za mocna.
   Pomiar na laptopie zespołu (Intel Iris Xe): cała klatka z logiką i etykietami ~2 ms przy 1024×768. Rozdzielczość

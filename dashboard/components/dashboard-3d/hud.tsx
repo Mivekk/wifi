@@ -15,7 +15,6 @@ import { Switch } from "@/components/ui/switch"
 import type { ActivityKind } from "@/lib/csi/activity"
 import type { Tick } from "@/lib/csi/engine"
 import { cn } from "@/lib/utils"
-import { describePosition, MIN_CONFIDENCE } from "@/lib/csi/zone"
 
 // Nakładka na scenę 3D: stan systemu, wyniki detektorów i te same akcje co w klasycznym widoku (kalibracja,
 // nauka mapy), przełącznik sylwetki i alert „wykryto przekroczenie”, gdy linia łącza jest czerwona.
@@ -50,9 +49,6 @@ export function Hud({
   const status = tick?.status
   const stats = tick?.stats
   const presence = tick?.presence
-  const estimate = presence?.estimate ?? null
-  const occupied = state.alarm || state.present
-  const head = headline(tick, state)
   const audio = React.useRef<AudioContext | null>(null)
   const phase = presence?.learning?.phase ?? null
   const lastPhase = React.useRef<string | null>(null)
@@ -194,24 +190,6 @@ export function Hud({
 
       <footer className="flex flex-col items-start justify-between gap-6 md:flex-row md:items-end">
         <section className="flex w-full max-w-sm flex-col gap-3 pb-10">
-          <div>
-            <div
-              className={cn(
-                "font-sans text-3xl font-light tracking-tight transition-colors",
-                head.tone
-              )}
-            >
-              {head.text}
-            </div>
-            {head.detail && <div className="mt-1">{head.detail}</div>}
-            {occupied && estimate && (
-              <div className="mt-1 text-blue-300/90">
-                {estimate.confidence >= MIN_CONFIDENCE
-                  ? `${describePosition(estimate, estimate.ambiguous)} · pewność ${pct(estimate.confidence)}`
-                  : `miejsce niepewne (pewność ${pct(estimate.confidence)})`}
-              </div>
-            )}
-          </div>
           <div className="flex flex-col gap-2">
             <Meter
               label="ruch"
@@ -219,12 +197,14 @@ export function Hud({
               hot={state.alarm}
               color="bg-rose-500"
             />
-            <Meter
-              label="obecność"
-              value={state.calibrated ? (presence?.score ?? null) : null}
-              hot={state.present}
-              color="bg-blue-500"
-            />
+            {showFigure && (
+              <Meter
+                label="obecność"
+                value={state.calibrated ? (presence?.score ?? null) : null}
+                hot={state.present}
+                color="bg-blue-500"
+              />
+            )}
             <div className="flex justify-between">
               <span className="tracking-[0.2em] uppercase">tempo</span>
               <span className="text-white/80">
@@ -238,59 +218,6 @@ export function Hud({
       </footer>
     </div>
   )
-}
-
-function headline(tick: Tick | null, state: ViewState) {
-  const status = tick?.status
-  const calibration = status?.calibration
-  if (!state.connected)
-    return {
-      text: "brak połączenia",
-      tone: "text-amber-400",
-      detail: status?.error ?? "czekam na strumień CSI",
-    }
-  if (state.noData)
-    return {
-      text: "brak danych",
-      tone: "text-amber-400",
-      detail: "brak ramek od nadajnika: czujnik nic nie widzi",
-    }
-  if (calibration)
-    return {
-      text: "kalibracja",
-      tone: "text-amber-300",
-      detail:
-        calibration.phase === "leave"
-          ? `odejdź ze strefy… ${calibration.remainingS} s`
-          : `pomiar pustej strefy, nie ruszaj się… ${calibration.remainingS} s`,
-    }
-  if (!state.calibrated)
-    return {
-      text: "wymaga kalibracji",
-      tone: "text-amber-300",
-      detail: "kliknij „Kalibruj pustą strefę”",
-    }
-  const decision = tick?.decision
-  if (decision?.state === "DISARMED")
-    return {
-      text: "brak alertu pociągu",
-      tone: "text-white/60",
-      detail: "rogatki otwarte, detektory działają, alarm wyłączony",
-    }
-  if (decision?.state === "INTRUSION")
-    return {
-      text: "obiekt na przejeździe",
-      tone: "text-red-400",
-      detail:
-        decision.reason === "motion" ? "wykryty ruch" : "wykryta obecność",
-    }
-  if (state.alarm || state.present)
-    return {
-      text: "coś na przejeździe",
-      tone: "text-amber-300",
-      detail: "potwierdzanie (1 s)…",
-    }
-  return { text: "przejazd wolny", tone: "text-emerald-400", detail: null }
 }
 
 /** Wynik detektora względem progu: pasek do 2× progu, kreska w połowie = próg 1,0. */
@@ -387,8 +314,4 @@ function CrossingLights() {
       ))}
     </svg>
   )
-}
-
-function pct(v: number) {
-  return `${Math.round(v * 100)}%`
 }
