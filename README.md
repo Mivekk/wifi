@@ -170,7 +170,7 @@ Próby wykonywał człowiek w roli obiektu na przejeździe. Podajemy zliczenia z
 | Utrzymanie alarmu przy stojącej osobie | P1 i P3: 100% czasu; P2 (przy nadajniku): średnio 70%, najgorzej 26% | EXP-01 |
 | Fałszywe alarmy w pustej strefie | 3 w 10 min (18/h, 95%: 4–53/h), wszystkie po 4. minucie od kalibracji | EXP-03 |
 | Wygaszenie alarmu po wyjściu | ok. 8 s (ruch ok. 4 s ciszy + decyzja 3 s) | EXP-01 |
-| Tor danych | 49,6–50,4 pkt/s, straty ok. 1,5 ramki/s | wszystkie |
+| Tor danych | 49,6–50,4 pkt/s, straty ok. 1,5 ramki/s | sesje na 50 pkt/s |
 | Odtworzenie a decyzje na żywo | 100% ticków zgodnych (np. 6439/6439) | wszystkie z kalibracją w nagraniu |
 
 **Odporność:**
