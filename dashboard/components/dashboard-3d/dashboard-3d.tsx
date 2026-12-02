@@ -5,7 +5,7 @@ import dynamic from "next/dynamic"
 
 import { Hud } from "@/components/dashboard-3d/hud"
 import { useSimStream } from "@/components/dashboard-3d/sim"
-import { viewState } from "@/components/dashboard-3d/state"
+import { linkState, viewState } from "@/components/dashboard-3d/state"
 import { useCsiStream } from "@/hooks/use-csi-stream"
 import type { SceneStats } from "@/components/dashboard-3d/world"
 import type { Tick } from "@/lib/csi/engine"
@@ -59,6 +59,7 @@ function View({
 }) {
   const state = React.useMemo(() => viewState(tick, online), [tick, online])
   const [stats, setStats] = React.useState<SceneStats | null>(null)
+  const [showFigure, setShowFigure] = useStoredFlag(FIGURE_KEY, true)
   return (
     <main className="fixed inset-0 overflow-hidden bg-black text-white">
       <SceneView
@@ -66,8 +67,63 @@ function View({
         state={state}
         quality={quality}
         onStats={setStats}
+        showFigure={showFigure}
       />
-      <Hud tick={tick} state={state} sim={sim} scene={stats} />
+      <Hud
+        tick={tick}
+        state={state}
+        link={linkState(tick, state)}
+        sim={sim}
+        scene={stats}
+        showFigure={showFigure}
+        onShowFigure={setShowFigure}
+      />
     </main>
   )
+}
+
+/** Wybór przełącznika sylwetki, zapamiętany w tej przeglądarce (to tylko wygoda: bez localStorage działa domyślny). */
+const FIGURE_KEY = "csi-3d:figure"
+const STORED_EVENT = "csi-3d:stored"
+
+function useStoredFlag(key: string, fallback: boolean) {
+  const subscribe = React.useCallback((onChange: () => void) => {
+    window.addEventListener("storage", onChange)
+    window.addEventListener(STORED_EVENT, onChange)
+    return () => {
+      window.removeEventListener("storage", onChange)
+      window.removeEventListener(STORED_EVENT, onChange)
+    }
+  }, [])
+  const value = React.useSyncExternalStore(
+    subscribe,
+    () => readFlag(key, fallback),
+    () => fallback
+  )
+  const set = React.useCallback(
+    (next: boolean) => {
+      try {
+        localStorage.setItem(key, next ? "1" : "0")
+      } catch {
+        // prywatne okno albo zablokowane dane strony: przełącznik działa do przeładowania
+        memory.set(key, next)
+      }
+      window.dispatchEvent(new Event(STORED_EVENT))
+    },
+    [key]
+  )
+  return [value, set] as const
+}
+
+/** zapas, gdy localStorage jest niedostępny */
+const memory = new Map<string, boolean>()
+
+function readFlag(key: string, fallback: boolean) {
+  try {
+    const stored = localStorage.getItem(key)
+    if (stored !== null) return stored === "1"
+  } catch {
+    // jak wyżej
+  }
+  return memory.get(key) ?? fallback
 }

@@ -29,3 +29,18 @@ export function viewState(tick: Tick | null, online: boolean): ViewState {
     present: live && !!tick?.presence.present,
   }
 }
+
+/**
+ * Stan łącza nadajnik → odbiornik, czyli kolor linii w scenie; alert „ktoś między rogatkami” w HUD pokazuje się
+ * dokładnie wtedy, gdy linia jest czerwona (`intrusion` = decyzja INTRUSION: ruch albo obecność ≥ 1 s przy alercie
+ * pociągu). `detecting`: detektor już coś widzi, ale decyzja jeszcze czeka na potwierdzenie.
+ */
+export type LinkState = "off" | "disarmed" | "clear" | "detecting" | "intrusion"
+
+export function linkState(tick: Tick | null, view: ViewState): LinkState {
+  if (view.noData || !view.calibrated) return "off"
+  const decision = tick?.decision.state
+  if (decision === "INTRUSION") return "intrusion"
+  if (decision === "DISARMED") return "disarmed"
+  return view.alarm || view.present ? "detecting" : "clear"
+}

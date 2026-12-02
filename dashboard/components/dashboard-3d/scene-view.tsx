@@ -12,9 +12,12 @@ export default function SceneView({
   state,
   quality,
   onStats,
+  showFigure,
 }: {
   tick: Tick | null
   state: ViewState
+  /** przełącznik sylwetki w HUD */
+  showFigure: boolean
   /** wymuszony poziom jakości (indeks w QUALITY z world.ts); bez niego scena dobiera go sama */
   quality?: number
   /** co sekundę płynność sceny i układ, który rysuje */
@@ -22,10 +25,13 @@ export default function SceneView({
 }) {
   const host = React.useRef<HTMLDivElement>(null)
   const world = React.useRef<World | null>(null)
+  // nowa scena (np. po zmianie jakości) dostaje bieżący stan przełącznika bez odtwarzania przy każdym kliknięciu
+  const figure = React.useRef(showFigure)
 
   React.useEffect(() => {
     if (!host.current) return
     const w = new World(host.current, { quality, onStats })
+    w.setFigureVisible(figure.current)
     world.current = w
     return () => {
       w.dispose()
@@ -36,6 +42,11 @@ export default function SceneView({
   React.useEffect(() => {
     world.current?.setData(tick, state)
   }, [tick, state])
+
+  React.useEffect(() => {
+    figure.current = showFigure
+    world.current?.setFigureVisible(showFigure)
+  }, [showFigure])
 
   return <div ref={host} className="absolute inset-0 touch-none" />
 }

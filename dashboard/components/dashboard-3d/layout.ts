@@ -46,7 +46,7 @@ const toward = (
 export const TX_BOARD = toward(TX_POST, RX_POST)
 export const RX_BOARD = toward(RX_POST, TX_POST)
 
-/** długość łącza w metrach (do strefy Fresnela) */
+/** długość łącza w metrach (między płytkami) */
 export const LINK_M = Math.hypot(
   RX_BOARD.x - TX_BOARD.x,
   RX_BOARD.z - TX_BOARD.z

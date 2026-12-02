@@ -30,12 +30,14 @@ klasycznego widoku). Nie ma w niej nowych detektorów, rysuje paczki `Tick` z `/
   `lib/csi/zone.ts` jest bez jednostek, więc scena kładzie ją na podłodze wzdłuż tej przekątnej w skali łącza.
   Ramiona są opuszczone i światła migają, gdy system jest uzbrojony (alert pociągu, `decision.armed`); bez alertu
   ramiona się podnoszą. To typowy przejazd, a nie pomiar konkretnego miejsca.
-- **Łącze**: 52 nici, po jednej na podnośną CSI, w elipsoidzie pierwszej strefy Fresnela (promień z λ kanału, jak
-  w tabeli Fresnela). Alarm detektora ruchu (całe łącze) rozkołysuje wiązkę na czerwono, a fale rozchodzą się od
-  miejsca, w którym rozkład pozycji ma masę przy linii. Obecność wybrzusza nici na niebiesko. Siłę obu efektów daje
-  detektor, a z CSI bierzemy tylko to, które podnośne reagują mocniej (odchyłka `frames` od `baseline`
-  i zmienność między ramkami). Kropki lecące od TX do RX to paczki (1 na 5 ramek); gdy nadajnik milczy, strumień staje.
-- **Człowiek**: niebieski „sieciowy” model (proceduralny, bez plików z zewnątrz, więc bez licencji modelu) pojawia się,
+- **Łącze**: jedna płaska linia między płytkami, która tylko zmienia kolor (`linkState` w `state.ts`): zielona =
+  przejazd wolny, bursztynowa = detektor coś widzi, a decyzja czeka na potwierdzenie (1 s), czerwona = ktoś między
+  rogatkami (decyzja INTRUSION), biała = brak alertu pociągu, szara = brak danych albo kalibracja.
+- **Alert**: gdy linia jest czerwona, u góry ekranu pojawia się sygnalizator przejazdowy z dwiema lampami migającymi
+  na przemian, znak ostrzegawczy i podpis „Wykryto kogoś między rogatkami” z powodem (ruch albo obecność)
+  i opisem miejsca.
+- **Człowiek** (przełącznik „sylwetka” w HUD, zapamiętany w przeglądarce): niebieski „sieciowy” model (proceduralny,
+  bez plików z zewnątrz, więc bez licencji modelu) pojawia się,
   gdy działa detektor obecności albo ruchu, w miejscu estymaty z lokalizacji (tej samej co na mapie 2D), z pewnością
   w podpisie. Gdy model nie odróżnia miejsc lustrzanych (`estimate.ambiguous`), stoją tam przezroczyste sylwetki
   „albo tu?”. Sylwetka idzie, gdy estymata się przesuwa, a przy alarmie ruchu bez przesunięcia drepcze w miejscu.

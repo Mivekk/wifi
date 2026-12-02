@@ -8,16 +8,18 @@ import {
   CalibrateButton,
   CalibrationBanner,
 } from "@/components/dashboard/calibration"
-import type { ViewState } from "@/components/dashboard-3d/state"
+import type { LinkState, ViewState } from "@/components/dashboard-3d/state"
 import type { SceneStats } from "@/components/dashboard-3d/world"
 import { Button, buttonVariants } from "@/components/ui/button"
+import { Switch } from "@/components/ui/switch"
 import type { ActivityKind } from "@/lib/csi/activity"
 import type { Tick } from "@/lib/csi/engine"
 import { cn } from "@/lib/utils"
 import { describePosition, MIN_CONFIDENCE } from "@/lib/csi/zone"
 
 // Nakładka na scenę 3D: stan systemu, wyniki detektorów i te same akcje co w klasycznym widoku (kalibracja,
-// nauka mapy). Reszta ekranu przepuszcza kliknięcia do sceny (obrót kamery).
+// nauka mapy), przełącznik sylwetki i alert, gdy ktoś jest między rogatkami (linia łącza czerwona).
+// Reszta ekranu przepuszcza kliknięcia do sceny (obrót kamery).
 
 const KINDS: Record<ActivityKind, string> = {
   still: "bezruch",
@@ -29,14 +31,21 @@ const KINDS: Record<ActivityKind, string> = {
 export function Hud({
   tick,
   state,
+  link,
   sim,
   scene,
+  showFigure,
+  onShowFigure,
 }: {
   tick: Tick | null
   state: ViewState
+  /** stan łącza = kolor linii w scenie; `intrusion` pokazuje alert */
+  link: LinkState
   sim: boolean
   /** płynność sceny (co sekundę) */
   scene: SceneStats | null
+  showFigure: boolean
+  onShowFigure: (show: boolean) => void
 }) {
   const status = tick?.status
   const stats = tick?.stats
@@ -106,6 +115,13 @@ export function Hud({
           )}
         </div>
         <div className="pointer-events-auto flex flex-wrap items-center gap-2">
+          <label className="mr-2 flex cursor-pointer items-center gap-2 select-none">
+            <Switch
+              checked={showFigure}
+              onCheckedChange={(checked) => onShowFigure(checked)}
+            />
+            sylwetka
+          </label>
           <span className="mr-1 flex items-center gap-1.5">
             <span
               className={cn(
@@ -168,7 +184,7 @@ export function Hud({
           <CalibrationBanner status={status} connected={state.connected} />
         )}
         {route && (
-          <div className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-sky-100 backdrop-blur-sm">
+          <div className="rounded-lg border border-sky-500/40 bg-sky-950/80 px-3 py-2 text-sky-100">
             <span className="font-medium text-sky-300">
               Nauka mapy {route.step}/{route.total}: {route.label}.
             </span>{" "}
@@ -179,6 +195,8 @@ export function Hud({
         )}
         {error && <p className="text-center text-xs text-amber-400">{error}</p>}
       </div>
+
+      {link === "intrusion" && <IntrusionAlert tick={tick} />}
 
       <footer className="flex flex-col items-start justify-between gap-6 md:flex-row md:items-end">
         <section className="flex w-full max-w-sm flex-col gap-3 pb-10">
@@ -233,26 +251,34 @@ export function Hud({
             swatch="bg-red-600"
             text="rogatki opuszczone — alert pociągu (uzbrojony)"
           />
-          <Legend
-            swatch="bg-zinc-300"
-            text="nici — 52 podnośne CSI (wybrzuszenie: obecność)"
-          />
-          <Legend
-            swatch="bg-rose-500"
-            text="drgania i fale — ruch wykryty na łączu"
-          />
-          <Legend
-            swatch="bg-blue-500"
-            text="sylwetka i kropki — gdzie model widzi człowieka"
-          />
-          <Legend
-            swatch="bg-blue-500/40"
-            text="przezroczysta sylwetka — lustro, którego jedno łącze nie odróżnia"
-          />
-          <Legend
-            swatch="bg-zinc-600"
-            text="elipsoida — pierwsza strefa Fresnela łącza"
-          />
+          <span className="flex flex-col gap-1">
+            linia łącza TX–RX:
+            <span className="flex flex-wrap gap-x-3 gap-y-1">
+              <Chip swatch="bg-emerald-400" text="wolne" />
+              <Chip swatch="bg-amber-400" text="wykrywanie" />
+              <Chip swatch="bg-red-500" text="ktoś między rogatkami" />
+              <Chip swatch="bg-zinc-300" text="bez alertu pociągu" />
+              <Chip swatch="bg-zinc-600" text="brak danych" />
+            </span>
+          </span>
+          {showFigure && (
+            <>
+              <Legend
+                swatch="bg-blue-500"
+                text="sylwetka i kropki — gdzie model widzi człowieka"
+              />
+              <Legend
+                swatch="bg-blue-500/40"
+                text="przezroczysta sylwetka — lustro, którego jedno łącze nie odróżnia"
+              />
+            </>
+          )}
+          {!showFigure && (
+            <Legend
+              swatch="bg-blue-500"
+              text="kropki — gdzie model widzi człowieka"
+            />
+          )}
           <span className="mt-1 text-white/30">
             przeciągnij: obrót · kółko: zoom · 2× klik: widok startowy
           </span>
@@ -302,14 +328,14 @@ function headline(tick: Tick | null, state: ViewState) {
   if (decision?.state === "INTRUSION")
     return {
       text: "obiekt na przejeździe",
-      tone: "text-rose-400",
+      tone: "text-red-400",
       detail:
         decision.reason === "motion" ? "wykryty ruch" : "wykryta obecność",
     }
   if (state.alarm || state.present)
     return {
       text: "coś na przejeździe",
-      tone: "text-blue-300",
+      tone: "text-amber-300",
       detail: "potwierdzanie (1 s)…",
     }
   return { text: "przejazd wolny", tone: "text-emerald-400", detail: null }
@@ -355,6 +381,121 @@ function Legend({ swatch, text }: { swatch: string; text: string }) {
   return (
     <span className="flex items-start gap-2">
       <span className={cn("mt-1.5 size-1.5 shrink-0 rounded-full", swatch)} />
+      {text}
+    </span>
+  )
+}
+
+/**
+ * Alert na środku u góry, gdy decyzja to INTRUSION (linia łącza czerwona): sygnalizator przejazdowy z dwiema
+ * migającymi na przemian lampami, znak ostrzegawczy i podpis.
+ */
+function IntrusionAlert({ tick }: { tick: Tick | null }) {
+  const reason = tick?.decision.reason
+  const estimate = tick?.presence.estimate ?? null
+  const where =
+    estimate && estimate.confidence >= MIN_CONFIDENCE
+      ? ` · ${describePosition(estimate, estimate.ambiguous)}`
+      : ""
+  return (
+    <div className="pointer-events-none absolute inset-x-0 top-[13%] flex justify-center px-4">
+      <div
+        role="alert"
+        className="flex animate-in items-center gap-4 rounded-2xl border border-red-500/50 bg-black/85 px-5 py-4 duration-300 zoom-in-95 fade-in md:gap-6 md:px-7"
+      >
+        <CrossingLights />
+        <WarningSign />
+        <div className="flex flex-col gap-1">
+          <span className="font-sans text-lg font-semibold tracking-tight text-red-400 uppercase md:text-2xl">
+            Wykryto kogoś między rogatkami
+          </span>
+          <span className="text-xs text-white/60">
+            {reason === "motion" ? "wykryty ruch" : "wykryta obecność"}
+            {where}
+          </span>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** Sygnalizator przejazdowy: dwie czerwone lampy z daszkami, migające na przemian (1 Hz). */
+function CrossingLights() {
+  const id = React.useId()
+  return (
+    <svg
+      viewBox="0 0 120 60"
+      className="h-12 w-auto shrink-0 md:h-14"
+      aria-hidden
+    >
+      <defs>
+        <radialGradient id={`${id}-lamp`}>
+          <stop offset="0" stopColor="#fee2e2" />
+          <stop offset="0.45" stopColor="#ef4444" />
+          <stop offset="1" stopColor="#991b1b" />
+        </radialGradient>
+      </defs>
+      <rect
+        x="3"
+        y="12"
+        width="114"
+        height="44"
+        rx="22"
+        fill="#0a0a0a"
+        stroke="#3f3f46"
+        strokeWidth="2"
+      />
+      {[32, 88].map((cx, i) => (
+        <g key={cx}>
+          <path
+            d={`M ${cx - 18} 30 A 18 18 0 0 1 ${cx + 18} 30`}
+            fill="none"
+            stroke="#52525b"
+            strokeWidth="3"
+          />
+          <circle cx={cx} cy="34" r="14" fill="#3b0d0d" />
+          <circle cx={cx} cy="34" r="14" fill={`url(#${id}-lamp)`}>
+            <animate
+              attributeName="opacity"
+              values="1;0.06"
+              keyTimes="0;0.5"
+              dur="1s"
+              begin={i ? "-0.5s" : "0s"}
+              calcMode="discrete"
+              repeatCount="indefinite"
+            />
+          </circle>
+        </g>
+      ))}
+    </svg>
+  )
+}
+
+/** Znak ostrzegawczy (jak A-30 „inne niebezpieczeństwo”): żółty trójkąt z czerwoną obwódką i wykrzyknikiem. */
+function WarningSign() {
+  return (
+    <svg
+      viewBox="0 0 64 58"
+      className="h-12 w-auto shrink-0 md:h-14"
+      aria-hidden
+    >
+      <path
+        d="M32 5 L59 52 Q60.5 55 57 55 L7 55 Q3.5 55 5 52 Z"
+        fill="#facc15"
+        stroke="#dc2626"
+        strokeWidth="6"
+        strokeLinejoin="round"
+      />
+      <rect x="29" y="20" width="6" height="19" rx="3" fill="#0a0a0a" />
+      <circle cx="32" cy="46" r="3.5" fill="#0a0a0a" />
+    </svg>
+  )
+}
+
+function Chip({ swatch, text }: { swatch: string; text: string }) {
+  return (
+    <span className="flex items-center gap-1.5">
+      <span className={cn("h-0.5 w-3 shrink-0 rounded-full", swatch)} />
       {text}
     </span>
   )
