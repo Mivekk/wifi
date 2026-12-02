@@ -486,3 +486,167 @@ Wszystkie trzy pliki ponownie sprawdziłem `--dry-run`: aplikują się czysto. F
   - dashboard przyjął 158 unikalnych ramek/s, pominął 60 ponowień/s, odrzucił 0 linii.
 - **Wniosek:** 200 ramek/s przechodzi przez UART z zapasem. Przy słabym sygnale około jednej czwartej ramek to
   jednak ponowienia, a część się gubi. Przy 50 ramkach/s ponowień było ~9%.
+
+## 2026-12-01 — Mapa strefy: osoba przy nadajniku czy przy odbiorniku?
+- **Obserwacja (użytkownik):** osoba przy nadajniku i osoba przy odbiorniku wyglądają na mapie tak samo
+  (wskaźnik ruchu działa już zadowalająco).
+- **Dlaczego:** jedno łącze jest symetryczne. W wolnej przestrzeni miejsca lustrzane względem środka łącza dają
+  te same długości ścieżek i to samo tłumienie (wzajemność kanału), więc końce może odróżnić tylko otoczenie
+  (ściany, meble, anteny), a to trzeba nauczyć odciskami przy obu płytkach.
+- **Sesja na żywo (płytki naprzeciwko, 5 punktów na linii, krzywa uczenia odczytana z silnika):** zanim model poznał
+  punkt przy odbiorniku, umieścił go przy nadajniku (błąd 0,94 długości łącza), choć znał już punkt w 1/4 łącza
+  od odbiornika. W tym ustawieniu odcisk końca przy odbiorniku przypominał koniec przy nadajniku.
+  Nagrania z tej sesji nie ma (czarna skrzynka trzyma 10 min).
+- **Pomiar na nagraniu z etykietami** (16:19, płytki po przekątnej, 2 rundy × 6 punktów, w tym oba końce;
+  odciski z jednej rundy, test na oknach 3 s z drugiej, oba kierunki):
+  - bez nauczonych punktów rozkład jest symetryczny (28–32% masy przy każdym końcu), średni błąd 0,52 długości łącza
+    (zgadywanie środka mapy: 0,32);
+  - z odciskami z drugiej rundy osoba przy nadajniku wychodzi „bliżej nadajnika” w 26 z 27 okien,
+    a przy odbiorniku „bliżej odbiornika” w 38 z 39; średni błąd 0,33. Pozostałe pomyłki: środek łącza wygląda jak
+    koniec przy nadajniku (runda 2), a lewa i prawa strona są lustrzane;
+  - odległość odcisków (52 podnośne, z-score RMS): ten sam koniec w dwóch rundach 4,3–4,5,
+    nadajnik vs odbiornik 6,4–12,7.
+- **Szum odcisku w modelu:** ten sam punkt w dwóch rundach różni się średnio o 4,9 z² na współczynnik DCT (mediana
+  z 6 punktów), a okna 3 s w jednej wizycie tylko o 0,1–0,5. Model zakładał wariancję 1 (szum okna), więc za bardzo
+  ufał odciskom: przy powrocie w to samo miejsce komórka bez punktów potrafiła wygrać z nauczonym punktem.
+  Teraz 2,5 na wizytę: pewność 46% zamiast 50% przy 54% zamiast 48% trafień w promieniu 0,12. Przegląd 1 / 2,5 / 5
+  i 3–8 współczynników DCT dał różnice w granicach szumu (tylko 12 odcisków), więc bez dalszego strojenia.
+- **Porównane i odrzucone:**
+  - najbliższy odcisk na 52 podnośnych: końce dobrze w 74–78% okien, ale wskazuje tylko miejsca punktów;
+  - faza podnośnych (po usunięciu trendu liniowego): ten sam punkt tylko w 17–20% okien;
+  - RSSI i poziom szumu odbiornika: bez powtarzalnego wzoru przy końcach (np. przy nadajniku −0,2 i −4,5 dB
+    w dwóch rundach).
+- **Zmiany:**
+  1. przycisk „Naucz mapę”: trasa 5 miejsc (przy odbiorniku, na środku, przy nadajniku, z lewej, z prawej),
+     każde 5 s dojścia i 5 s stania, z instrukcją nad mapą. Drugie przejście jest testem: przed nauką każdego miejsca
+     zapisujemy, gdzie model widział osobę, a pod mapą wynik „nadajnik vs odbiornik k/2”;
+  2. uczciwy opis: gdy lustrzany koniec ma ≥ 70% masy końca ze szczytem, mapa pisze „przy jednej z płytek
+     (nie wiadomo której)” i rysuje drugi, przerywany znacznik w lustrzanym miejscu (tak samo lewo/prawo).
+     Wcześniej kropka trafiała na przypadkowy koniec;
+  3. pod mapą masa rozkładu: przy nadajniku / w połowie / przy odbiorniku;
+  4. czarna skrzynka zapisuje zdarzenie `learned` z przewidywaniem sprzed nauki, więc nagranie z trasą ma od razu
+     etykiety do analizy offline.
+- **Przy okazji:** silnik nie łączył się ponownie po nieudanym handshake WebSocket (Node zgłasza wtedy tylko „error”,
+  bez „close”); teraz ponawia też po błędzie i po 15 s utknięcia w łączeniu.
+- **Do sprawdzenia na żywo:** dwie trasy w obecnym ustawieniu i zrzut czarnej skrzynki. Jeśli końce nadal wychodzą
+  „nie wiadomo której”, jedno łącze w tej hali ich nie odróżnia. Wtedy pomóc może tylko fizyka: inne otoczenie
+  przy jednej z płytek (np. przy ścianie lub dużym przedmiocie) albo druga płytka odbierająca ramki tego samego
+  nadajnika z innego miejsca. Osoba przy nadajniku zmienia wtedy oba łącza, a przy odbiorniku tylko jedno.
+
+## 2026-12-02 — Mapa strefy: mniej „teleportacji”, filtr pozycji w czasie
+- **Obserwacja (użytkownik):** kropka na mapie przeskakuje między odległymi miejscami („teleportacja”),
+  także gdy osoba stoi.
+- **Przyczyna:** każde okno 3 s było liczone osobno, a kropka szła za szczytem rozkładu. Jedno łącze daje rozkłady
+  dwugarbne (miejsca lustrzane, podobne odciski), więc szum przerzucał szczyt między garbami.
+- **Pomiar** (nagranie z etykietami 16:19, odciski z jednej rundy, test na staniu w drugiej, oba kierunki;
+  skok = przesunięcie kropki o > 0,15 mapy w 0,1 s, czego człowiek nie zrobi):
+  - bez filtra: 8,6 skoku/min w czasie stania, 11,4/min przy obecności, kropka „wędruje” 0,10 długości łącza/s
+    w czasie stania; średni błąd 0,33, koniec łącza dobrze w 62% okien.
+- **Wybór:** filtr bayesowski na siatce mapy (`dashboard/lib/csi/track.ts`). Co 0,1 s przewidywanie (człowiek
+  przesuwa się o mało: rozmycie gaussowskie, plus 1% szansy na skok w dowolne miejsce) i aktualizacja wiarygodnością
+  okna do potęgi β. Kropka idzie za szczytem w pobliżu poprzedniego miejsca, a do odległego szczytu przeskakuje dopiero,
+  gdy ten ma 2× więcej masy.
+- **Przegląd ustawień** (ta sama miara; wybór na całym nagraniu, bo jest tylko jedno z etykietami):
+
+| Wariant | Błąd średni / mediana | Koniec łącza | Skoki/min stania | Skoki/min obecności |
+|---|---|---|---|---|
+| bez filtra (wcześniej) | 0,33 / 0,08 | 62% | 8,6 | 11,4 |
+| bez filtra, przeskok przy 2× masie | 0,31 / 0,08 | 60% | 2,2 | 4,2 |
+| β = 1/30 (dowody raz na okno) | 0,34–0,41 | 45–63% | 0–2,2 | 3,0–6,2 |
+| β = 1/10, krok 1 komórka | 0,31 / 0,08 | 63% | 0 | 4,6 |
+| β = 1/3, krok 1–2 | 0,30 / 0,08 | 63% | 0–1,1 | 4,3–4,8 |
+| **β = 1/10, krok 2, przeskok przy 2× masie** | **0,29 / 0,06** | **81%** | **0** | **3,1** |
+
+- **Odrzucone:**
+  - zerowanie filtra, gdy obecność gaśnie: więcej skoków w czasie stania (6,5–11,9/min), bo obecność potrafi
+    na chwilę zgasnąć przy stojącej osobie;
+  - β = 1/30 (dowody z okna liczone raz): filtr za wolny;
+  - dłuższy zasięg podobieństwa odcisków w modelu (0,2 i 0,25 mapy zamiast 0,15): bez zysku (błąd 0,31 i 0,33).
+- **Wniosek:** krok 2 komórek na 0,1 s to ~0,25 mapy/s, czyli zwykły chód przy łączu 3–5 m. Dlatego filtr nadąża
+  za idącą osobą, a mimo to nie przerzuca kropki między miejscami lustrzanymi. Średnia pewność spadła do 36%:
+  rozkład jest szerszy, bo uczciwiej pokazuje niepewność. Pozostałe skoki przy obecności (3,1/min) to głównie
+  poprawki w czasie chodu. Wynik pochodzi z jednego nagrania (12 odcisków), więc trzeba go potwierdzić trasą
+  „Naucz mapę” w obecnym ustawieniu płytek.
+- **Sprawdzenie w dashboardzie:** nagranie odtworzone przez lokalny serwer WebSocket w czasie rzeczywistym, punkty
+  rundy 1 uczone w ich chwilach z nagrania, pozycja kropki odczytywana z mapy co 0,1 s:
+  - przez 4,4 min, także w czasie chodu, ani jednego przeskoku > 0,15 mapy;
+  - w staniu rundy 2 kropka przesunęła się najwyżej o 0,04 mapy;
+  - koniec przy nadajniku i przy odbiorniku wskazany dobrze; środek łącza pomylony z końcem przy nadajniku,
+    a prawa strona z lewą (lustro), jak w pomiarze offline.
+
+## 2026-12-02 — Narzędzia do eksperymentów RnD-plan3 (nagrywanie sesji, decyzja, analiza)
+
+- **Packet rate: na razie 200 pkt/s** (decyzja zespołu 2026-12-02, firmware już tak nadaje). Rozważane było 50
+  (okna detektorów jak przy strojeniu, audyt nie wykazał strat jakości przy 50, mniejsze obciążenie pasma); do
+  ustalenia przed pierwszym nagraniem EXP-01, potem bez zmian. `RATE=N ./build_flash.sh sta` buduje inny rate (płytka C).
+- **Odbiornik: tylko nadajnik A na liście `CSI_TX_MACS`.** Płytka C (48:9D:31:2F:BC:C8) ma być obcą płytką
+  w EXP-02, więc jej ramki firmware wycina i liczy (`CSI_FOREIGN_DROPPED`). Wymaga przeflashowania obu płytek A i B.
+- Decyzja `INTRUSION` = ruch **albo** obecność utrzymane 1 s; zachowuje dotychczasowe `presence.present`
+  (1 s / 3 s / 0,75), ale alarm zapala się też przy samym przejściu. `confirmS` przemiata `analyze.ts` offline.
+- Test bez płytek: zrzut czarnej skrzynki z 2026-12-01 20:24 (`pnpm synth`) → sesja z kalibracją i 13 próbami
+  z harmonogramu → `pnpm analyze`: decyzja odtworzona z `csi.log` zgadza się z zapisaną na żywo w 5339/5339 tickach.
+  Liczby czułości z tej sesji nic nie znaczą (etykiety nie odpowiadają nagraniu).
+- Uwaga przy pracy: sesja musi zawierać kalibrację; silnik na żywo ma historię sprzed sesji, więc różnicę
+  żywo/odtwarzanie liczymy od końca pierwszej kalibracji w sesji.
+
+## 2026-12-02 — Oczyszczona faza CSI jako cecha ruchu (offline)
+- **Hipoteza:** faza jest czulsza na mały ruch niż amplituda. ESP32 i tak wysyła I/Q, więc cecha nic nie kosztuje
+  w eterze ani w firmware.
+- **Sanityzacja** (`sanitizePhase` w `dashboard/lib/csi/parse.ts`): w dziedzinie zespolonej, bez rozwijania fazy.
+  Wspólne nachylenie z kąta sumy h[k+1]·conj(h[k]), potem offset osobno dla każdej połówki pasma.
+- **Nieudana pierwsza wersja (jeden offset na ramkę):** szum ramka do ramki w pustej strefie 0,34 rad (kwantyzacja
+  int8 dałaby ~0,03). Przyczyna: **połówki pasma (podnośne −26..−1 i +1..+26) mają w każdej ramce osobny offset**,
+  średnio −2,25 rad, z rozrzutem 0,42 rad między ramkami. Po osobnym offsecie dla połówek: szum 0,13 rad
+  ramka do ramki, std kołowe 0,09 rad w ciszy i 0,28 rad w czasie dojść (stosunek ~3, jak dla amplitudy: 0,11 → 0,33).
+  Z jednym offsetem faza wykrywała 0/12 dojść na nagraniu 2.
+- **Algorytm** (`dashboard/lib/csi/algorithms/phase.ts`): ten sam potok co nasz detektor amplitudy (odchyłka od
+  średniej typu ramki, bloki po 5 ramek, energia 2 składowych PCA w oknie 2 s, próg mediana + 8·MAD, ta sama
+  histereza), więc różnica wynika tylko z cechy. Dodatkowo wariant „nasz ruch + faza” (którykolwiek z dwóch).
+- **Wyniki** (`pnpm compare`, kalibracja 15 s jak we wcześniejszych porównaniach, jedno łącze, cisza 8 s):
+
+| Nagranie | Nasz ruch: dojścia / AUC | Faza: dojścia / AUC | Nasz + faza: dojścia / AUC | Cisza: czas ponad progiem (faza, nasz + faza) |
+|---|---|---|---|---|
+| 2 (16-19, 12 dojść) | 3/12 / 0,68 | 5/12 / **0,83** | **6/12** / 0,79 | 0%, 0% |
+| 1 (14-18, 12 dojść) | 5/12 / 0,72 | 2/12 / 0,54 | 5/12 / 0,66 | 0%, 0% |
+| Układ V (17-11, jedno łącze, 5 dojść) | 2/5 / 0,76 | 2/5 / **0,92** | 2/5 / 0,83 | 0%, 3% (z naszego) |
+
+- **Wnioski:**
+  - Faza rozdziela dojścia od ciszy lepiej niż amplituda na 2 z 3 nagrań (AUC 0,83 i 0,92 wobec 0,68 i 0,76),
+    a na nagraniu 1 gorzej (0,54).
+  - Połączenie „którykolwiek” nie dodało fałszywych alarmów w ciszy i na nagraniu 2 podwoiło liczbę wykrytych dojść.
+  - Maksimum wyniku fazy w ciszy to tylko 0,35–0,59 progu, więc próg z kalibracji jest dla fazy zachowawczy. Nie
+    stroimy go na tych nagraniach, bo cisza ma tylko 8 s.
+  - Do decyzji o włączeniu do dashboardu potrzebne jest długie nagranie pustej strefy (fałszywe alarmy) i nagranie
+    z obcym ESP32 na kanale. Cecha jest gotowa w `allAlgorithms`, więc wystarczy `pnpm compare`.
+- **Uwaga do narzędzia:** `scripts/compare.ts` bierze teraz `CALIBRATION_MS` z `lib/csi/timing.ts` (60 s). Na tych
+  nagraniach kalibracja 60 s nachodzi na pierwsze dojścia, a wyniki wszystkich algorytmów się psują (np. nasz ruch
+  0/12 na nagraniu 2). Powyższe liczby są z kalibracją 15 s.
+- **Wdrożone (2026-12-02):** faza to trzeci kanał detektora ruchu (`usePhase` w `DetectorOptions`, domyślnie włączony;
+  wynik = max z kanałów kształt, moc, faza). Odtworzenie tych samych nagrań: dojścia 6/12, 5/12, 2/5 (bez fazy 3/12,
+  5/12, 2/5), w ciszy bez zmian. `pnpm compare` pokazuje obie wersje („Nasz ruch” i „Nasz ruch bez fazy”).
+  Kafel „Ruch” w dashboardzie pokazuje wynik kanału fazy.
+
+## 2026-12-02 — Faza w obecności i na mapie strefy (offline)
+- **Hipoteza:** (1) faza pomoże wykryć stojącego człowieka (mikroruch z amplitudy odrzuciliśmy), (2) profil fazy
+  w punkcie to dodatkowe wymiary odcisku, więc lokalizacja na mapie będzie dokładniejsza.
+- **Zmiana** (`dashboard/lib/csi/presence.ts`, opcja `phaseCoefficients: 8`): odchyłka oczyszczonej fazy od średniej
+  kołowej pustej strefy, w tej samej bazie DCT co amplituda, doklejona do profilu. Szum każdego współczynnika
+  wyznacza kalibracja, więc kanał kształtu, mikroruch i odciski korzystają z fazy bez osobnych progów.
+- **Obecność** (`pnpm compare`, kalibracja 15 s; ostatnie 2 s każdego stania):
+
+| Nagranie | Bez fazy: stania / AUC / cisza „obecny” | Z fazą: stania / AUC / cisza „obecny” |
+|---|---|---|
+| 2 (16-19) | 9/12 / 1,00 / 0% | **10/12** / 1,00 / 0% |
+| 1 (14-18) | 8/12 / **0,89** / 0% | 8/12 / 0,80 / 0% |
+| Układ V (17-11, jedno łącze) | 5/5 / 1,00 / 22% | 5/5 / 1,00 / **0%** |
+
+- **Lokalizacja** (błąd przewidywania punktu tuż przed jego nauczeniem, w długościach łącza, punkty z ≥ 1 wcześniejszym):
+  z fazą w odciskach mediana 0,35 → 0,67 (nagranie 2), 0,56 → 0,69 (nagranie 1), 0,71 → 0,62 (układ V).
+  4 i 16 współczynników fazy dały podobne wyniki. **Nieudane:** faza w odciskach pogarsza mapę, prawdopodobnie
+  dlatego, że profil fazy przy tej samej osobie w tym samym miejscu zmienia się między wizytami bardziej niż
+  profil amplitudy (postawa, kilka cm obok), a model GP ma jedną wariancję odcisku (`ANCHOR_NOISE`) dla wszystkich wymiarów.
+- **Wdrożone:** faza w kanale obecności tak, mapa bez fazy (`locPhase: false`). Lokalizacja nadal się trochę
+  zmienia, bo faza zmienia moment wstrzymania doganiania dryfu profilu: nagranie 2 mediana 0,35 → 0,60 (średnia
+  0,49 → 0,53), nagranie 1 i układ V bez zmian. Przy 11 punktach to w granicach szumu, ale do obserwacji.
+- **Do zrobienia:** długie nagranie pustej strefy, bo przy 8 s ciszy fałszywej obecności nie da się wiarygodnie
+  zmierzyć; ewentualnie osobna wariancja odcisku dla wymiarów fazy, zanim wrócimy do fazy na mapie.

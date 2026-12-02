@@ -24,8 +24,7 @@ import {
 } from "../lib/csi/algorithms/espectre-bridge"
 import { FrameFilter } from "../lib/csi/filter"
 import { parseCsiLine } from "../lib/csi/parse"
-
-const CALIBRATION_MS = 15_000
+import { CALIBRATION_MS } from "../lib/csi/timing"
 const GO_MS = 5000
 const HOLD_MS = 5000
 const SAMPLE_MS = 100

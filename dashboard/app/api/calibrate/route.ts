@@ -1,4 +1,4 @@
-import { csiEngine } from "@/lib/csi/engine"
+import { csiEngine } from "@/lib/csi/server"
 
 export async function POST() {
   const error = csiEngine.calibrate()

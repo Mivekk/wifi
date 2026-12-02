@@ -11,7 +11,9 @@
     "format": "prettier --write \"**/*.{ts,tsx}\"",
     "typecheck": "tsc --noEmit",
     "eval": "tsx scripts/evaluate.ts",
-    "compare": "tsx scripts/compare.ts"
+    "compare": "tsx scripts/compare.ts",
+    "synth": "tsx scripts/synth-session.ts",
+    "analyze": "tsx scripts/analyze.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

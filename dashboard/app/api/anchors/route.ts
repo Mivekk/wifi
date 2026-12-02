@@ -1,6 +1,9 @@
-import { csiEngine } from "@/lib/csi/engine"
+import { csiEngine } from "@/lib/csi/server"
 
-/** Odciski punktów mapy: { "action": "learn", "x": 0..1, "y": 0..1 } albo { "action": "clear" } */
+/**
+ * Odciski punktów mapy: { "action": "learn", "x": 0..1, "y": 0..1 }, { "action": "clear" },
+ * nauka po trasie: { "action": "route" } i { "action": "route_stop" }.
+ */
 export async function POST(request: Request) {
   const body = await request.json().catch(() => null)
   if (!body || typeof body !== "object") {
@@ -19,6 +22,11 @@ export async function POST(request: Request) {
     if (error) return Response.json({ error }, { status: 409 })
   } else if (body.action === "clear") {
     csiEngine.clearAnchors()
+  } else if (body.action === "route") {
+    const error = csiEngine.startRoute()
+    if (error) return Response.json({ error }, { status: 409 })
+  } else if (body.action === "route_stop") {
+    csiEngine.stopRoute()
   } else {
     return Response.json({ error: "nieznana akcja" }, { status: 400 })
   }

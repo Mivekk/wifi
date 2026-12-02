@@ -1,7 +1,13 @@
 import { principalEnergy } from "./detector"
-import { localize, type Localization } from "./localize"
+import {
+  cellLogLikelihood,
+  localize,
+  summarize,
+  type Localization,
+} from "./localize"
 import { median, normalize, quantile, std } from "./math"
 import { frameType, SUBCARRIER_COUNT, type CsiFrame } from "./parse"
+import { PositionTracker, TRACKING } from "./track"
 import { LINK_LENGTH } from "./zone"
 
 // Detektor obecności i przybliżona lokalizacja. Czysta logika bez I/O, jak detector.ts.
@@ -26,12 +32,20 @@ import { LINK_LENGTH } from "./zone"
 // z fizyki łącza i jest symetryczny: w wolnej przestrzeni pozycje symetryczne względem linii nadajnik–odbiornik
 // i względem jej środka dają te same długości ścieżek, a pasmo 20 MHz rozróżnia opóźnienia dopiero co ~15 m.
 // Pomieszczenie (ściany, meble, anteny) tę symetrię łamie, więc każdy odcisk z kliknięcia na mapie wyostrza rozkład.
-// Odcisk ma też wymiar MCS (waga `locRateWeight`). Przed dodaniem odcisku zapisujemy, gdzie model widział osobę:
+// Odcisk ma też wymiar MCS (waga `locRateWeight`).
+// Faza (opcja `phaseCoefficients`): odchyłka oczyszczonej fazy (CsiFrame.phase) od fazy pustej strefy, zrzutowana na
+// tę samą bazę DCT, dokleja się do profilu jako kolejne współczynniki. Kanał kształtu, mikroruch, odciski i lokalizacja
+// dostają ją bez osobnej logiki, a szum każdego współczynnika i tak wyznacza kalibracja. Lokalizacja domyślnie jej
+// nie używa (`locPhase`): z fazą błąd na mapie rósł. Przed dodaniem odcisku zapisujemy, gdzie model widział osobę:
 // to krzywa uczenia (błąd przewidywania nowego punktu).
 
 export type PresenceOptions = {
   blockFrames: number
   coefficients: number
+  /** współczynniki DCT odchyłki fazy doklejane do profilu (0 = bez fazy) */
+  phaseCoefficients: number
+  /** czy współczynniki fazy wchodzą też do lokalizacji (false = mapa liczona tylko z amplitudy i MCS) */
+  locPhase: boolean
   /** okno profilu (kształt, moc) i okno mikroruchu, w blokach */
   staticBlocks: number
   microBlocks: number
@@ -64,6 +78,10 @@ export type PresenceOptions = {
 export const DEFAULT_PRESENCE_OPTIONS: PresenceOptions = {
   blockFrames: 5,
   coefficients: 8,
+  phaseCoefficients: 8,
+  // Faza pogarszała lokalizację: błąd przed nauką punktu (mediana) 0,35 → 0,67 i 0,56 → 0,69 długości łącza
+  // na nagraniach 2 i 1, przy 0,71 → 0,62 w układzie V (2026-12-02), więc mapa zostaje na amplitudzie.
+  locPhase: false,
   staticBlocks: 30,
   microBlocks: 60,
   staticMargin: 2,
@@ -102,10 +120,12 @@ const ADAPT_BELOW_SCORE = 1
 
 export type PresenceChannel = "shape" | "rssi" | "micro" | "anchor" | "rate"
 
-type Baseline = { profile: Float64Array; rssi: number }
+/** `phase`: średnia kołowa oczyszczonej fazy pustej strefy */
+type Baseline = { profile: Float64Array; phase: Float64Array; rssi: number }
 type CalibrationFrame = {
   type: string
   norm: Float32Array
+  phase: Float32Array
   rssi: number
   t: number
   mcs: number | null
@@ -136,6 +156,17 @@ export type LearningStatus = {
   remainingMs: number
 }
 
+/** Nauczony punkt i to, gdzie model widział osobę tuż przed jego nauczeniem (z odcisku z fazy stania). */
+export type LearnedPoint = {
+  x: number
+  y: number
+  predicted: Pick<Localization, "x" | "y" | "ambiguous">
+  /** błąd przewidywania w odległościach nadajnik–odbiornik */
+  error: number
+  /** ile punktów model znał wcześniej (0 = przewidywanie tylko z fizyki łącza) */
+  anchorsBefore: number
+}
+
 export class PresenceDetector {
   readonly options: PresenceOptions
   present = false
@@ -156,6 +187,9 @@ export class PresenceDetector {
     rate: null,
   }
   private basis: Float64Array[]
+  private phaseBasis: Float64Array[]
+  /** długość profilu: współczynniki amplitudy i fazy */
+  private dims: number
   private baselines = new Map<string, Baseline>()
   private calib: {
     sigma: Float64Array
@@ -173,12 +207,9 @@ export class PresenceDetector {
   private lastNow = 0
   /** średni MCS z chwili zamknięcia bloku, razem z `current` (do lokalizacji) */
   private currentMcs: number | null = null
-  /** estimate() zależy tylko od stanu bloków: wynik zapamiętany do następnego bloku */
-  private estimateCache: {
-    current: Float64Array
-    anchors: number
-    value: Localization
-  } | null = null
+  /** filtr pozycji w czasie (track.ts) i jego wynik z ostatniego bloku */
+  private tracker = new PositionTracker(TRACKING)
+  private tracked: Localization | null = null
 
   private blockSum: Float64Array
   private blockRssi = 0
@@ -194,14 +225,16 @@ export class PresenceDetector {
 
   private anchors: Anchor[] = []
   private nextAnchorId = 1
-  /** błąd przewidywania kolejnych punktów przed ich nauczeniem, w odległościach nadajnik–odbiornik */
-  private curve: number[] = []
+  /** kolejne nauczone punkty z przewidywaniem sprzed nauki (krzywa uczenia, podsumowanie trasy) */
+  private learned: LearnedPoint[] = []
   private learning: Learning | null = null
 
   constructor(options: Partial<PresenceOptions> = {}) {
     this.options = { ...DEFAULT_PRESENCE_OPTIONS, ...options }
     this.basis = dctBasis(this.options.coefficients, SUBCARRIER_COUNT)
-    this.blockSum = new Float64Array(this.options.coefficients)
+    this.phaseBasis = dctBasis(this.options.phaseCoefficients, SUBCARRIER_COUNT)
+    this.dims = this.options.coefficients + this.options.phaseCoefficients
+    this.blockSum = new Float64Array(this.dims)
   }
 
   get calibrated() {
@@ -218,6 +251,13 @@ export class PresenceDetector {
       0,
       ...this.options.scoreChannels.map((n) => this.channels[n] ?? 0)
     )
+  }
+
+  /** Progi z ostatniej kalibracji (do meta.json sesji); null bez kalibracji. */
+  thresholds() {
+    if (!this.calib) return null
+    const { shape, rssiDb, micro, mcs, rateThr } = this.calib
+    return { shape, rssiDb, micro, mcs, rateThr }
   }
 
   /** wynik dla bramki doganiania dryfu (bez kanału MCS, gdy rozdzielone) */
@@ -254,6 +294,7 @@ export class PresenceDetector {
       this.calibration.frames.push({
         type,
         norm,
+        phase: frame.phase,
         rssi: frame.rssi,
         t: now,
         mcs,
@@ -272,7 +313,7 @@ export class PresenceDetector {
     const base = this.baselines.get(type)
     if (!base) return // typ ramki, którego nie było w kalibracji
 
-    const c = this.project(norm, base)
+    const c = this.project(norm, frame.phase, base)
     for (let j = 0; j < c.length; j++) this.blockSum[j] += c[j]
     this.blockRssi += frame.rssi - base.rssi
     // Dryf kanału: profil odniesienia powoli dogania kanał, ale tylko gdy strefa jest pewnie pusta.
@@ -281,9 +322,12 @@ export class PresenceDetector {
       !this.learning &&
       (this.adaptScore ?? Infinity) < ADAPT_BELOW_SCORE
     ) {
-      for (let k = 0; k < SUBCARRIER_COUNT; k++)
+      for (let k = 0; k < SUBCARRIER_COUNT; k++) {
         base.profile[k] +=
           (norm[k] - base.profile[k]) / this.options.adaptFrames
+        base.phase[k] +=
+          wrap(frame.phase[k] - base.phase[k]) / this.options.adaptFrames
+      }
       base.rssi += (frame.rssi - base.rssi) / this.options.adaptFrames
     }
     if (++this.blockCount >= this.options.blockFrames) this.closeBlock(now)
@@ -297,7 +341,7 @@ export class PresenceDetector {
       y,
       holdAt: now + learnGoMs,
       until: now + learnGoMs + learnHoldMs,
-      sum: new Float64Array(this.options.coefficients),
+      sum: new Float64Array(this.dims),
       blocks: 0,
       mcsSum: 0,
       mcsN: 0,
@@ -306,9 +350,17 @@ export class PresenceDetector {
 
   clearAnchors() {
     this.anchors = []
-    this.curve = []
+    this.learned = []
     this.learning = null
     this.channels.anchor = null
+    // rozkład liczony z wyrzuconych punktów nie ma już sensu
+    this.tracker.reset()
+    this.tracked = null
+  }
+
+  /** Przerywa naukę punktu (np. przerwana trasa); odcisk nie powstaje. */
+  cancelLearning() {
+    this.learning = null
   }
 
   anchorList() {
@@ -328,30 +380,27 @@ export class PresenceDetector {
   }
 
   learningCurve() {
-    return [...this.curve]
+    return this.learned.map((p) => p.error)
   }
 
-  /** Rozkład pozycji dla bieżącego profilu (także gdy strefa jest pusta: wtedy to tylko podgląd modelu). */
+  learnedPoints(): readonly LearnedPoint[] {
+    return this.learned
+  }
+
+  /**
+   * Rozkład pozycji z filtra w czasie, aktualizowany co blok (także gdy strefa jest pusta: wtedy to tylko podgląd
+   * modelu; filtr działa dalej, bo obecność potrafi zgasnąć na chwilę, gdy ktoś nadal stoi).
+   */
   estimate(): Localization | null {
-    if (!this.current || !this.calib) return null
-    const c = this.estimateCache
-    if (c && c.current === this.current && c.anchors === this.anchors.length)
-      return c.value
-    const value = localize(
-      this.toZ(this.current, this.currentMcs),
-      this.anchorsZ()
-    )
-    this.estimateCache = {
-      current: this.current,
-      anchors: this.anchors.length,
-      value,
-    }
-    return value
+    return this.calib ? this.tracked : null
   }
 
   /** Profil w jednostkach szumu, plus zmiana MCS jako dodatkowy wymiar (gdy włączony). */
   private toZ(c: Float64Array, mcs: number | null = null) {
-    const z = c.map((v, j) => v / this.calib!.sigma[j])
+    const used = this.options.locPhase
+      ? c
+      : c.subarray(0, this.options.coefficients)
+    const z = used.map((v, j) => v / this.calib!.sigma[j])
     const w = this.options.locRateWeight
     const ref = this.calib!.mcs
     if (!w || ref === null) return z
@@ -374,14 +423,25 @@ export class PresenceDetector {
     return w.length ? w.reduce((s, x) => s + x.v, 0) / w.length : null
   }
 
-  /** Odchyłka profilu od pustej strefy w bazie DCT (bez współczynnika stałego, który po normalizacji jest zerowy). */
-  private project(norm: Float32Array, base: Baseline) {
-    return Float64Array.from(this.basis, (b) => {
+  /**
+   * Odchyłka profilu od pustej strefy w bazie DCT (bez współczynnika stałego, który po normalizacji jest zerowy),
+   * a za nią odchyłka fazy w tej samej bazie (stały offset fazy usuwa już sanityzacja).
+   */
+  private project(norm: Float32Array, phase: Float32Array, base: Baseline) {
+    const out = new Float64Array(this.dims)
+    const dPhase = Float64Array.from(phase, (v, k) => wrap(v - base.phase[k]))
+    this.basis.forEach((b, j) => {
       let s = 0
       for (let k = 0; k < SUBCARRIER_COUNT; k++)
         s += b[k] * (norm[k] - base.profile[k])
-      return s
+      out[j] = s
     })
+    this.phaseBasis.forEach((b, j) => {
+      let s = 0
+      for (let k = 0; k < SUBCARRIER_COUNT; k++) s += b[k] * dPhase[k]
+      out[this.options.coefficients + j] = s
+    })
+    return out
   }
 
   private closeBlock(now: number) {
@@ -432,6 +492,10 @@ export class PresenceDetector {
         ? Math.sqrt((anchorRatio * dEmpty2) / Math.max(dAnchor2, 1e-9))
         : 0
     }
+    const step = this.tracker.update(
+      cellLogLikelihood(this.toZ(current, this.currentMcs), this.anchorsZ())
+    )
+    this.tracked = summarize(step.probs, step.point)
     this.updatePresence()
   }
 
@@ -474,7 +538,13 @@ export class PresenceDetector {
     const fpMcs = l.mcsN ? l.mcsSum / l.mcsN : null
     // Krzywa uczenia: gdzie model widział osobę, zanim poznał ten punkt.
     const before = localize(this.toZ(fingerprint, fpMcs), this.anchorsZ())
-    this.curve.push(Math.hypot(before.x - l.x, before.y - l.y) / LINK_LENGTH)
+    this.learned.push({
+      x: l.x,
+      y: l.y,
+      predicted: { x: before.x, y: before.y, ambiguous: before.ambiguous },
+      error: Math.hypot(before.x - l.x, before.y - l.y) / LINK_LENGTH,
+      anchorsBefore: this.anchors.length,
+    })
     this.anchors.push({
       id: this.nextAnchorId++,
       x: l.x,
@@ -517,7 +587,7 @@ export class PresenceDetector {
     }
 
     const sigma = Float64Array.from(
-      { length: this.options.coefficients },
+      { length: this.dims },
       (_, j) =>
         Math.max(
           rms(windows.map((w) => w.c[j])),
@@ -575,7 +645,8 @@ export class PresenceDetector {
     this.calibratedAt = now
     this.rateWin = []
     this.currentMcs = null
-    this.estimateCache = null
+    this.tracker.reset()
+    this.tracked = null
     this.calib = {
       mcs: mcsRef,
       rateThr,
@@ -612,7 +683,9 @@ export class PresenceDetector {
       const chunk = usable.slice(i, i + blockFrames)
       blocks.push({
         c: meanVector(
-          chunk.map((f) => this.project(f.norm, baselines.get(f.type)!))
+          chunk.map((f) =>
+            this.project(f.norm, f.phase, baselines.get(f.type)!)
+          )
         ),
         rssi:
           chunk.reduce((s, f) => s + f.rssi - baselines.get(f.type)!.rssi, 0) /
@@ -655,15 +728,27 @@ function slowVarianceRatio(frames: CalibrationFrame[], blockFrames: number) {
 function baselinesOf(frames: CalibrationFrame[], minFrames: number) {
   const sums = new Map<
     string,
-    { profile: Float64Array; rssi: number; n: number }
+    {
+      profile: Float64Array
+      cos: Float64Array
+      sin: Float64Array
+      rssi: number
+      n: number
+    }
   >()
   for (const f of frames) {
     const s = sums.get(f.type) ?? {
       profile: new Float64Array(SUBCARRIER_COUNT),
+      cos: new Float64Array(SUBCARRIER_COUNT),
+      sin: new Float64Array(SUBCARRIER_COUNT),
       rssi: 0,
       n: 0,
     }
-    for (let k = 0; k < SUBCARRIER_COUNT; k++) s.profile[k] += f.norm[k]
+    for (let k = 0; k < SUBCARRIER_COUNT; k++) {
+      s.profile[k] += f.norm[k]
+      s.cos[k] += Math.cos(f.phase[k])
+      s.sin[k] += Math.sin(f.phase[k])
+    }
     s.rssi += f.rssi
     s.n++
     sums.set(f.type, s)
@@ -673,6 +758,7 @@ function baselinesOf(frames: CalibrationFrame[], minFrames: number) {
     if (s.n < minFrames) continue
     baselines.set(type, {
       profile: s.profile.map((v) => v / s.n),
+      phase: s.cos.map((c, k) => Math.atan2(s.sin[k], c)),
       rssi: s.rssi / s.n,
     })
   }
@@ -690,6 +776,11 @@ function slidingMeans(blocks: Block[], size: number): Block[] {
     })
   }
   return out
+}
+
+/** Kąt zawinięty do (−π, π]. */
+function wrap(a: number) {
+  return Math.atan2(Math.sin(a), Math.cos(a))
 }
 
 function rms(xs: number[]) {

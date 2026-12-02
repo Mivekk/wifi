@@ -6,8 +6,11 @@ import {
   createMotionV1,
   MotionAdapter,
   OURS_MOTION,
+  OURS_MOTION_NO_PHASE,
+  OURS_PRESENCE_NO_PHASE,
   PresenceAdapter,
 } from "./ours"
+import { PhasePca } from "./phase"
 import { RuViewLite } from "./ruview-lite"
 import type { Algorithm } from "./types"
 
@@ -42,6 +45,16 @@ export function allAlgorithms(calibrationMs: number, rate = 50) {
       new MotionDetector({ calibrationMs, blockFrames })
     ),
     new PresenceAdapter(new PresenceDetector({ blockFrames })),
+    new PresenceAdapter(
+      new PresenceDetector({ blockFrames, phaseCoefficients: 0 }),
+      true,
+      OURS_PRESENCE_NO_PHASE
+    ),
+    new PhasePca(blockFrames),
+    new MotionAdapter(
+      OURS_MOTION_NO_PHASE,
+      new MotionDetector({ calibrationMs, blockFrames, usePhase: false })
+    ),
     // ESPectre działa w osobnym procesie, więc scripts/compare.ts uruchamia go osobno, na całym nagraniu
     ...COMPARISON.flatMap((create) => create(rate)),
   ]

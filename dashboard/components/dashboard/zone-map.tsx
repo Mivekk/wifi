@@ -6,14 +6,20 @@ import { beep } from "@/components/dashboard/beep"
 import { Button } from "@/components/ui/button"
 import {
   Card,
-  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import type { Tick } from "@/lib/csi/engine"
-import { describePosition, GRID, MIN_CONFIDENCE, RX, TX } from "@/lib/csi/zone"
+import type { RouteResult, Tick } from "@/lib/csi/engine"
+import {
+  describePosition,
+  GRID,
+  MIN_CONFIDENCE,
+  mirrors,
+  RX,
+  TX,
+} from "@/lib/csi/zone"
 
 // Mapa strefy z lotu ptaka (współrzędne i ustawienie płytek: lib/csi/zone.ts). SVG ma viewBox 100×100, a pod nim leży
 // canvas z rozkładem pozycji (GRID × GRID komórek, rozmyty przy skalowaniu). Rozkład jest widoczny cały czas:
@@ -46,6 +52,14 @@ export function ZoneMap({
   const present = !!presence?.present
   const anchors = presence?.anchors ?? []
   const curve = presence?.curve ?? []
+  const route = presence?.route ?? null
+  const routeResults = presence?.routeResults ?? []
+  const [error, setError] = React.useState<string | null>(null)
+  const send = async (body: unknown) => {
+    const res = await post(body)
+    const data = await res.json().catch(() => ({}))
+    setError(res.ok ? null : (data.error ?? `błąd ${res.status}`))
+  }
 
   React.useEffect(() => {
     if (audio.current && phase !== lastPhase.current) {
@@ -67,7 +81,7 @@ export function ZoneMap({
     ctx.putImageData(image, 0, 0)
   }, [estimate])
 
-  const canLearn = calibrated && !learning && !busy
+  const canLearn = calibrated && !learning && !busy && !route
   const onClick = (event: React.MouseEvent<SVGSVGElement>) => {
     if (!canLearn || !svg.current) return
     const rect = svg.current.getBoundingClientRect()
@@ -78,8 +92,13 @@ export function ZoneMap({
     if (x < 0 || x > 1 || y < 0 || y > 1) return
     // AudioContext musi powstać w obsłudze kliknięcia (polityka autoodtwarzania).
     audio.current ??= new AudioContext()
-    post({ action: "learn", x, y })
+    send({ action: "learn", x, y })
   }
+  const startRoute = () => {
+    audio.current ??= new AudioContext()
+    send({ action: "route" })
+  }
+  const shown = estimate && estimate.confidence >= MIN_CONFIDENCE
 
   const tx = toView(TX)
   const rx = toView(RX)
@@ -89,18 +108,47 @@ export function ZoneMap({
       <CardHeader>
         <CardTitle className="text-sm font-medium">Mapa strefy</CardTitle>
         <CardDescription>{status(presence, calibrated)}</CardDescription>
-        <CardAction>
+      </CardHeader>
+      <CardContent>
+        <div className="mb-3 flex flex-wrap gap-2">
+          {route ? (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => send({ action: "route_stop" })}
+            >
+              Przerwij naukę
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              disabled={!calibrated || busy || !!learning}
+              onClick={startRoute}
+              title="Prowadzi przez 5 miejsc: przy odbiorniku, na środku, przy nadajniku, z lewej i z prawej"
+            >
+              Naucz mapę
+            </Button>
+          )}
           <Button
             size="sm"
             variant="outline"
-            disabled={!anchors.length}
-            onClick={() => post({ action: "clear" })}
+            disabled={!anchors.length && !route}
+            onClick={() => send({ action: "clear" })}
           >
             Wyczyść punkty
           </Button>
-        </CardAction>
-      </CardHeader>
-      <CardContent>
+        </div>
+        {route && (
+          <div className="mb-3 rounded-md border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-sm">
+            <span className="font-medium text-sky-300">
+              Nauka mapy {route.step}/{route.total}: {route.label}.
+            </span>{" "}
+            {learning?.phase === "hold"
+              ? `Stój nieruchomo… ${learning.remainingS} s`
+              : `Stań ${route.hint}${learning ? ` (pomiar za ${learning.remainingS} s)` : ""}.`}
+          </div>
+        )}
+        {error && <p className="mb-2 text-xs text-amber-400">{error}</p>}
         <div className="relative aspect-square w-full">
           <div
             className="absolute overflow-hidden rounded-[3%] bg-muted/30"
@@ -217,7 +265,21 @@ export function ZoneMap({
               </g>
             )}
 
-            {estimate && estimate.confidence >= MIN_CONFIDENCE && (
+            {/* Lustrzane miejsca, których model nie odróżnia (jedno łącze bez odcisków przy obu płytkach). */}
+            {shown &&
+              present &&
+              mirrors(estimate, estimate.ambiguous).map((m, i) => (
+                <circle
+                  key={i}
+                  cx={toView(m).x}
+                  cy={toView(m).y}
+                  r={2.6}
+                  className="fill-none stroke-amber-400/70"
+                  strokeWidth={0.5}
+                  strokeDasharray="1 1"
+                />
+              ))}
+            {shown && (
               <g
                 style={{
                   transform: `translate(${toView(estimate).x}px, ${toView(estimate).y}px)`,
@@ -249,11 +311,23 @@ export function ZoneMap({
                 ? `Obiekt w strefie, ale za mało nauczonych punktów, żeby wskazać miejsce (pewność ${Math.round(estimate.confidence * 100)}%).`
                 : `Obiekt w strefie, ale jego profil nie pasuje wyraźnie do żadnego nauczonego punktu (pewność ${Math.round(estimate.confidence * 100)}%).`
               : present
-                ? `Obiekt: ${describePosition(estimate)} (pewność ${Math.round(estimate.confidence * 100)}%)`
+                ? `Obiekt: ${describePosition(estimate, estimate.ambiguous)} (pewność ${Math.round(estimate.confidence * 100)}%)`
                 : anchors.length
                   ? "Strefa pusta. Blady rozkład to podgląd modelu."
-                  : "Bez nauczonych punktów rozkład wynika tylko z fizyki łącza i jest symetryczny. Kliknij miejsce na mapie, dojdź tam w 5 s i stój nieruchomo do niskiego sygnału (5 s): każdy punkt go wyostrza."}
+                  : "Bez nauczonych punktów rozkład wynika tylko z fizyki łącza i jest symetryczny: osoba przy nadajniku i przy odbiorniku wygląda tak samo. Kliknij „Naucz mapę” (5 miejsc po 10 s) albo kliknij miejsce na mapie, dojdź tam w 5 s i stój nieruchomo do niskiego sygnału."}
         </p>
+        {present && estimate && (
+          <p className="mt-1 font-mono text-xs text-muted-foreground">
+            przy nadajniku {pct(estimate.ends.tx)} · w połowie{" "}
+            {pct(estimate.ends.mid)} · przy odbiorniku {pct(estimate.ends.rx)}
+            {estimate.ambiguous.ends && !anchors.length
+              ? " (bez punktów przy płytkach końce są nie do odróżnienia)"
+              : ""}
+          </p>
+        )}
+        {routeResults.length > 0 && (
+          <RouteSummary results={routeResults} running={!!route} />
+        )}
         {curve.length > 0 && <LearningCurve curve={curve} />}
       </CardContent>
     </Card>
@@ -296,6 +370,68 @@ function LearningCurve({ curve }: { curve: number[] }) {
       </svg>
     </div>
   )
+}
+
+/**
+ * Wyniki trasy: gdzie model widział osobę, zanim poznał miejsce. Przy pierwszej trasie model tych miejsc nie zna,
+ * więc dopiero powtórzona trasa sprawdza, czy rozpoznaje miejsca (w tym nadajnik vs odbiornik).
+ */
+function RouteSummary({
+  results,
+  running,
+}: {
+  results: RouteResult[]
+  running: boolean
+}) {
+  const tested = results.filter((r) => r.known)
+  const ends = tested.filter(
+    (r) => r.label === "przy nadajniku" || r.label === "przy odbiorniku"
+  )
+  return (
+    <div className="mt-3 flex flex-col gap-1 text-xs">
+      <p className="text-muted-foreground">
+        {running ? "Trwa nauka mapy. " : ""}
+        {tested.length
+          ? `Sprawdzenie na znanych miejscach: ${tested.filter((r) => r.ok).length}/${tested.length} rozpoznane` +
+            (ends.length
+              ? `, nadajnik vs odbiornik ${ends.filter((r) => r.ok).length}/${ends.length}`
+              : "") +
+            "."
+          : "Pierwsza trasa: model nie znał tych miejsc, więc to tylko punkt wyjścia. Przejdź trasę drugi raz, żeby sprawdzić, czy je rozpoznaje."}
+      </p>
+      <table className="w-full font-mono">
+        <tbody>
+          {results.map((r, i) => (
+            <tr key={i} className="align-top">
+              <td className="pr-2 whitespace-nowrap text-foreground">
+                {r.label}
+              </td>
+              <td className="pr-2 text-muted-foreground">
+                {r.seen === null
+                  ? "pominięty (za mało danych)"
+                  : `model: ${r.seen}`}
+              </td>
+              <td
+                className={
+                  r.ok
+                    ? "text-emerald-400"
+                    : r.known
+                      ? "text-amber-400"
+                      : "text-muted-foreground"
+                }
+              >
+                {r.seen === null ? "" : r.ok ? "✓" : r.known ? "✗" : "–"}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function pct(v: number) {
+  return `${Math.round(v * 100)}%`
 }
 
 /** Rozkład jaśnieje z pewnością modelu, więc widać, jak wyostrza się z każdym nauczonym punktem. */

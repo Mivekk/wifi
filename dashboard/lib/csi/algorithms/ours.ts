@@ -8,9 +8,19 @@ import type { Algorithm, AlgorithmInfo } from "./types"
 
 export const OURS_MOTION: AlgorithmInfo = {
   id: "ours-motion",
-  name: "Nasz ruch (PCA + RSSI)",
+  name: "Nasz ruch (PCA + RSSI + faza)",
   kind: "motion",
   source: "własny (lib/csi/detector.ts)",
+  license: "MIT",
+  summary:
+    "Energia 2 składowych głównych znormalizowanej amplitudy i oczyszczonej fazy oraz odchylenie RSSI w oknie 2 s",
+}
+
+export const OURS_MOTION_NO_PHASE: AlgorithmInfo = {
+  id: "ours-motion-no-phase",
+  name: "Nasz ruch bez fazy (PCA + RSSI)",
+  kind: "motion",
+  source: "własny (lib/csi/detector.ts, usePhase: false), wersja sprzed 2026-12-02",
   license: "MIT",
   summary:
     "Energia 2 składowych głównych znormalizowanej amplitudy i odchylenie RSSI w oknie 2 s",
@@ -27,10 +37,20 @@ export const OURS_MOTION_V1: AlgorithmInfo = {
 
 export const OURS_PRESENCE: AlgorithmInfo = {
   id: "ours-presence",
-  name: "Nasza obecność (kształt + RSSI)",
+  name: "Nasza obecność (kształt + faza + RSSI)",
   kind: "presence",
   source: "własny (lib/csi/presence.ts)",
   license: "MIT",
+  summary:
+    "Odchyłka profilu amplitudy i fazy (DCT) i RSSI od pustej strefy w oknie 3 s, progi z walidacji krzyżowej",
+}
+
+export const OURS_PRESENCE_NO_PHASE: AlgorithmInfo = {
+  ...OURS_PRESENCE,
+  id: "ours-presence-no-phase",
+  name: "Nasza obecność bez fazy (kształt + RSSI)",
+  source:
+    "własny (lib/csi/presence.ts, phaseCoefficients: 0), wersja sprzed 2026-12-02",
   summary:
     "Odchyłka profilu kanału (DCT) i RSSI od pustej strefy w oknie 3 s, progi z walidacji krzyżowej",
 }
@@ -68,11 +88,10 @@ export class MotionAdapter implements Algorithm {
 }
 
 export class PresenceAdapter implements Algorithm {
-  readonly info = OURS_PRESENCE
-
   constructor(
     readonly detector: PresenceDetector,
-    private readonly driven = true
+    private readonly driven = true,
+    readonly info: AlgorithmInfo = OURS_PRESENCE
   ) {}
 
   calibrate(now: number, durationMs: number) {
