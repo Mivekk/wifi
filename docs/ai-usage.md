@@ -4,11 +4,11 @@
 
 - **Narzędzie:** Claude Code w aplikacji desktop Claude (zakładka Code), model **Claude Opus 5.5** (`claude-opus-5-5`).
   Korzystaliśmy też z subagentów, wbudowanej przeglądarki do sprawdzania UI i osobnego worktree dla równoległej funkcji.
-- **Skala:** kilkanaście sesji od 2026-12-01 12:04 do 2026-12-02 rano. Część z nich to kontynuacje po wyczerpaniu
-  kontekstu. Łącznie **3 411 wywołań modelu**, z czego 1 574 (46%) przez subagentów.
-- **Tokeny i koszt:** ok. **1,06 mld tokenów** przetworzonych, w 98% odczytanych z cache. Według cennika API Opus 5.5
-  to **ok. 365 USD** (tabela niżej). 24 z 25 commitów na `main` sprzed 2026-12-02 07:00 ma dopisek
-  `Co-Authored-By: Claude Opus 5.5`.
+- **Cały zespół (4 osoby):** ok. **1,21 mld tokenów** i **ok. 460 USD** według cennika API (tabela niżej).
+- **Laptop z płytkami (Mivekk), z którego pochodzi kod na `main`:** kilkanaście sesji od 2026-12-01 12:04, część z nich
+  to kontynuacje po wyczerpaniu kontekstu. **3 411 wywołań modelu**, z czego 1 574 (46%) przez subagentów,
+  **1,06 mld tokenów** (98% odczytanych z cache) i **365 USD**. 24 z 25 commitów na `main` sprzed 2026-12-02 07:00
+  ma dopisek `Co-Authored-By: Claude Opus 5.5`.
 - **Najwięcej dało AI** przy szerokim researchu i audycie z niezależną weryfikacją, przy firmware i przy narzędziach
   pomiarowych. **Najbardziej zawiodło** przy metrykach (dwa razy zawyżone wyniki) i przy sprzątaniu po sobie.
 
@@ -27,7 +27,24 @@
 
 ## Zużycie tokenów i koszt
 
-Stan na 2026-12-02, ok. 07:25. Zakres: wszystkie sesje Claude Code w tym projekcie na laptopie zespołu, razem z subagentami.
+### Cały zespół
+
+Stan na 2026-12-02, ok. 07:15–07:25. Pozostałe osoby podały liczby ze swoich podsumowań zużycia.
+
+| Osoba | Wejście poza cache | Wyjście | Zapis do cache | Odczyt z cache | Razem tokenów | Koszt wg cennika API |
+|---|---:|---:|---:|---:|---:|---:|
+| Mivekk (laptop z płytkami) | 7 168 | 3 864 656 | 12 827 098 | 1 041 450 396 | 1 058 149 318 | 365,10 USD |
+| janek | 830 | 656 238 | 2 124 513 | 87 018 498 | 89 800 079 | ok. 44 USD |
+| Montas | — | — | — | — | ok. 45 mln | ok. 35 USD |
+| NUREK | 336 | 261 900 | 825 171 | 17 624 006 | 18 711 413 | ok. 13–15 USD¹ |
+| **Razem** | | | | | **ok. 1,21 mld** | **ok. 460 USD** |
+
+¹ NUREK podał tylko tokeny. Koszt to szacunek przy cenach Claude Opus 5.5: 13 USD, gdy cały zapis do cache ma
+TTL 5 min, albo 15 USD przy TTL 1 h. Tą samą metodą liczby janka dają 41–48 USD, zgodnie z jego ok. 44 USD.
+
+### Laptop z płytkami (szczegóły)
+
+Zakres: wszystkie sesje Claude Code w tym projekcie, razem z subagentami.
 
 | Rodzaj | Tokeny | Cena za 1 mln (Opus 5.5) | Koszt |
 |---|---:|---:|---:|
@@ -116,14 +133,9 @@ od planu, z którego korzysta zespół.
    i sprawdzić procesy (`ps`, `docker ps`) po porzuconych eksperymentach.
 5. **Kontekst projektu w `CLAUDE.md` działa.** AI samo pilnowało fair play, licencji i dziennika eksperymentów,
    bez przypominania w każdej sesji.
-6. **Koszt to głównie skala, a nie cena tokena.** 98% tokenów to tani odczyt z cache, ale przy ok. 20 godzinach pracy
-   i 1 mld tokenów daje to ok. 365 USD według cennika API.
-
-## Do uzupełnienia przez zespół
-
-- Narzędzia AI reszty zespołu (np. przy gałęziach `feat/csi-node-manager` i `nurek-test`) oraz czaty AI, jeśli
-  w nich powstały pliki `RnD-plan3.md` i `ZMIANY-W-KODZIE.md`, z których korzystały sesje Claude Code.
-- Faktyczny koszt: plan subskrypcji czy rozliczenie przez API.
+6. **Koszt to głównie skala, a nie cena tokena.** Na laptopie z płytkami 98% tokenów to tani odczyt z cache. Mimo to
+   przez ok. 20 godzin cały zespół zużył ok. 1,21 mld tokenów, czyli ok. 460 USD według cennika API. Ok. 80% kosztu
+   przypada na laptop, z którego pochodzi kod na `main`.
 
 ## Dziennik szczegółowy
 

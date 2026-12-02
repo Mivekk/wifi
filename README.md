@@ -215,9 +215,9 @@ Dziennik z hipotezami, setupem i wnioskami każdego kroku: [docs/experiments.md]
 ## 6. Praca z AI
 
 Kod, firmware, analizy i dokumentację pisaliśmy z Claude Code (model Claude Opus 5.5). 24 z 25 commitów na `main`
-sprzed tej wersji README ma dopisek `Co-Authored-By: Claude`. Na laptopie zespołu to ponad 3,4 tys. wywołań modelu,
-prawie połowa przez subagentów, i ok. 1,06 mld przetworzonych tokenów, w 98% odczytanych z cache. Według cennika API
-daje to ok. 365 USD. AI najbardziej pomogło przy audycie danych i firmware, przeglądzie kodu z niezależną weryfikacją
+sprzed tej wersji README ma dopisek `Co-Authored-By: Claude`. Cały zespół (4 osoby) zużył ok. 1,21 mld tokenów,
+czyli ok. 460 USD według cennika API. Większość przypada na laptop z płytkami: ponad 3,4 tys. wywołań modelu (prawie
+połowa przez subagentów), ok. 1,06 mld tokenów, w 98% odczytanych z cache, i ok. 365 USD. AI najbardziej pomogło przy audycie danych i firmware, przeglądzie kodu z niezależną weryfikacją
 i porównaniu algorytmów. Zawiodło m.in. przy metrykach: dwa razy liczyło je tak, że zawyżały wynik. Oba błędy wyszły
 przy sprawdzaniu. Przykłady, liczby, metoda liczenia i wnioski: [docs/ai-usage.md](docs/ai-usage.md).
 
